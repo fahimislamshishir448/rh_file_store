@@ -9,7 +9,6 @@ ADMIN_ID = 8901630372
 CHANNELS = ["@rhregionhacker", -1005916948342, -1005902625851]
 CHANNEL_LINKS = ["https://t.me/rhregionhacker", "https://t.me/+P1ilmkpygW5mZv1", "https://t.me/+Nx5i0_peM5iYTO1"]
 
-# --- পার্মানেন্ট সেভ সিস্টেম ---
 DATA_FILE = "data.json"
 
 def load_data():
@@ -17,7 +16,6 @@ def load_data():
         try:
             with open(DATA_FILE, "r") as f:
                 d = json.load(f)
-                # referrals set আবার বানানো
                 for k, v in d.get("users", {}).items():
                     v["referrals"] = set(v.get("referrals", []))
                 return d
@@ -38,7 +36,6 @@ files = data["files"]
 users = {}
 for k, v in data["users"].items():
     users[int(k)] = v
-# --- শেষ ---
 
 def get_user(uid):
     if uid not in users:
@@ -69,7 +66,6 @@ async def start_with_code(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = user.id
     me = get_user(uid)
     bot_username = (await context.bot.get_me()).username
-
     if context.args:
         arg = context.args[0]
         if arg.startswith("ref_"):
@@ -84,7 +80,7 @@ async def start_with_code(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     if count == 7 and not is_premium(referrer_id):
                         ref_user["premium_until"] = time.time() + (3 * 24 * 60 * 60)
                         save_data()
-                        try: await context.bot.send_message(referrer_id, "🎉 অভিনন্দন! আপনার ৭টা Refer হয়ে গেছে!\n\n🔥 আপনার **৩ দিনের Auto Like** চালু হয়ে গেছে!")
+                        try: await context.bot.send_message(referrer_id, "🎉 অভিনন্দন! আপনার ৭টা Refer হয়ে গেছে!\n\n🔥 আপনার ৩ দিনের Auto Like চালু হয়ে গেছে!")
                         except: pass
                     else:
                         try: await context.bot.send_message(referrer_id, f"👥 নতুন Refer! এখন মোট: {count}/7\nআর {7-count} জন হলেই ৩ দিনের Auto Like পাবেন!")
@@ -98,7 +94,6 @@ async def start_with_code(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if file_id:
                 await update.message.reply_document(document=file_id, caption=f"ফাইল কোড: {arg}")
                 return
-
     if not await is_joined(context, uid):
         await update.message.reply_text("⚠️ ফাইল পেতে হলে আগে নিচের সব চ্যানেলে Join করতে হবে!\n\nJoin করে ✅ Verify বাটনে চাপ দিন.", reply_markup=join_keyboard())
         return
@@ -115,7 +110,7 @@ async def refer_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     bot_username = (await context.bot.get_me()).username
     count = len(me["referrals"])
     link = f"https://t.me/{bot_username}?start=ref_{uid}"
-    await update.message.reply_text(f"👥 **আপনার Refer লিংক:**\n{link}\n\n📊 আপনার Refer: {count}/7\n\n৭ জন Refer করলেই **৩ দিনের Auto Like** ফ্রি পাবেন!")
+    await update.message.reply_text(f"👥 আপনার Refer লিংক:\n{link}\n\n📊 আপনার Refer: {count}/7\n\n৭ জন Refer করলেই ৩ দিনের Auto Like ফ্রি পাবেন!")
 
 async def premium_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = update.effective_user.id
