@@ -9,7 +9,11 @@ CH2 = os.getenv("CHANNEL_2", "-1005916948342")
 CH3 = os.getenv("CHANNEL_3", "@rhregionhacker")
 CHANNELS = [CH1, CH2, CH3]
 
-DB_FILE = "db.json"
+if os.path.exists("/data"):
+    DB_FILE = "/data/db.json"
+else:
+    DB_FILE = "db.json"
+
 def load_db():
     try:
         with open(DB_FILE) as f: return json.load(f)
@@ -20,16 +24,55 @@ db = load_db()
 if "files" not in db: db["files"] = {}
 if "refs" not in db: db["refs"] = {}
 
+RESTORE = {
+    "rhceorafi": (11, 4),
+    "rhzonepusher": (0, 0),
+    "maraj1122": (0, 0),
+    "itsrakib975": (0, 0),
+}
+RESTORE_BY_NAME = {
+    "Md": (2, 2),
+}
+
 def get_user(uid):
     if uid not in db["users"]:
-        db["users"][uid] = {"points":0, "refs":0, "vip_until":0, "name":"", "username":""}
+        db["users"][uid] = {"points":0, "refs":0, "vip_until":0, "name":"", "username":"", "restored": False}
     u = db["users"][uid]
     if "points" not in u: u["points"] = u.get("refs",0)
     if "refs" not in u: u["refs"] = 0
     if "vip_until" not in u: u["vip_until"] = 0
     if "name" not in u: u["name"] = ""
     if "username" not in u: u["username"] = ""
+    if "restored" not in u: u["restored"] = False
     return u
+
+def try_restore(uid):
+    u = get_user(uid)
+    if u.get("restored"):
+        return
+    username = (u.get("username") or "").lower()
+    name = u.get("name") or ""
+    if username in RESTORE:
+        refs, points = RESTORE[username]
+        if username == "rhceorafi":
+            u["refs"] = 11
+            u["points"] = 4
+            if u.get("vip_until",0) < int(time.time()):
+                u["vip_until"] = int(time.time()) + (3*24*3600)
+        else:
+            u["refs"] = refs
+            u["points"] = points
+        u["restored"] = True
+        db["refs"][uid] = u["refs"]
+        save_db(db)
+        return
+    if name in RESTORE_BY_NAME:
+        refs, points = RESTORE_BY_NAME[name]
+        u["refs"] = refs
+        u["points"] = points
+        u["restored"] = True
+        db["refs"][uid] = u["refs"]
+        save_db(db)
 
 def display_name(uid, d):
     name = d.get("name","") or ""
@@ -86,15 +129,29 @@ def refer_text(username, uid):
     return f"🔗 আপনার রেফার লিংক:\n{link}\n\n👤 আপনার রেফার: {u['refs']} টা\n⭐ আপনার পয়েন্ট: {u['points']} পয়েন্ট\n\n{vip_text(u)}\n\n📌 নিয়ম:\n• ১ রেফার = ১ পয়েন্ট\n• ৭ পয়েন্ট হইলেই ৩ দিনের VIP (অটো লাইক) অটো চালু হবে\n• ১৪ রেফার = ৬ দিন VIP\n\nDeveloper by RH CEO RAFI"
 
 def top_text():
-    users = sorted(db["users"].items(), key=lambda x: x[1].get("refs",0), reverse=True)[:10]
-    txt = "🏆 টপ রেফার:\n\n"
+    all_users = dict(db["users"])
+    for uname, (refs, points) in RESTORE.items():
+        found = False
+        for uid, d in all_users.items():
+            if (d.get("username") or "").lower() == uname:
+                found = True
+                break
+        if not found:
+            fake_id = f"restore_{uname}"
+            all_users[fake_id] = {"name": uname, "username": uname, "refs": refs, "points": points}
+    users = sorted(all_users.items(), key=lambda x: x[1].get("refs",0), reverse=True)[:10]
+    txt = "🏆 টপ রেফার - প্রতিযোগিতা চলতেছে:\n\n"
     for i, (u_id, d) in enumerate(users, 1):
         name = display_name(u_id, d)
-        txt += f"{i}. {name} - {d.get('refs',0)} রেফার | {d.get('points',0)} পয়েন্ট\n"
+        medal = "🥇" if i==1 else "🥈" if i==2 else "🥉" if i==3 else f"{i}."
+        txt += f"{medal} {name} - {d.get('refs',0)} রেফার | {d.get('points',0)} পয়েন্ট\n"
     if not users: txt += "এখনো কেউ রেফার করে নাই।"
+    txt += "\n\n🔥 সবচেয়ে বেশি রেফার করলেই ১ নাম্বারে থাকবেন!"
     return txt
 
 async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat.type != "private":
+        return
     msg = update.message
     file_id = None
     file_type = "file"
@@ -124,11 +181,16 @@ async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await msg.reply_text(f"✅ ফাইল সেভ হইছে!\n\n🔗 আপনার লিংক:\n{link}\n\nএই লিংকটা কপি করে সবাইকে দেন। লিংকে চাপ দিলে ভেরিফাই করে ফাইল পাবে।\n\nDeveloper by RH CEO RAFI", reply_markup=BOTTOM)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat.type != "private":
+        return
     uid = str(update.effective_user.id)
     u = get_user(uid)
     u["name"] = update.effective_user.first_name or ""
     u["username"] = update.effective_user.username or ""
+    try_restore(uid)
     save_db(db)
+    if not context.args:
+        context.user_data["pending_file"] = None
     if context.args and context.args[0].startswith("ref_"):
         ref_id = context.args[0].replace("ref_", "")
         if ref_id != uid:
@@ -161,11 +223,14 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("👋 স্বাগতম RH FiLE STORE এ!\n\nপ্রথমে নিচের সবগুলোতে জয়েন করুন, তারপর ✅ Verify করুন বাটনে চাপ দিন।\nজয়েন থাকলেও Verify চাপতেই হবে।\n\nDeveloper by RH CEO RAFI", reply_markup=main_menu())
 
 async def handle_bottom(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat.type != "private":
+        return
     text = (update.message.text or "").strip()
     uid = str(update.effective_user.id)
     u = get_user(uid)
     u["name"] = update.effective_user.first_name or ""
     u["username"] = update.effective_user.username or ""
+    try_restore(uid)
     save_db(db)
     if text == "🔗 রেফার":
         try:
@@ -177,12 +242,15 @@ async def handle_bottom(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(top_text(), reply_markup=BOTTOM)
 
 async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat.type != "private":
+        return
     q = update.callback_query
     await q.answer()
     uid = str(q.from_user.id)
     u = get_user(uid)
     u["name"] = q.from_user.first_name or ""
     u["username"] = q.from_user.username or ""
+    try_restore(uid)
     save_db(db)
     if q.data == "menu":
         await q.message.reply_text("👋 স্বাগতম RH FiLE STORE এ!\n\nপ্রথমে নিচের সবগুলোতে জয়েন করুন, তারপর ✅ Verify করুন বাটনে চাপ দিন।\n\nDeveloper by RH CEO RAFI", reply_markup=main_menu())
@@ -223,8 +291,8 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await q.message.reply_text(top_text(), reply_markup=BOTTOM)
 
 app = Application.builder().token(BOT_TOKEN).build()
-app.add_handler(CommandHandler("start", start))
+app.add_handler(CommandHandler("start", start, filters.ChatType.PRIVATE))
 app.add_handler(CallbackQueryHandler(button))
-app.add_handler(MessageHandler(filters.TEXT & filters.Regex("^(🔗 রেফার|🏆 টপ রেফার)$"), handle_bottom))
-app.add_handler(MessageHandler(filters.Document.ALL | filters.PHOTO | filters.VIDEO | filters.AUDIO, handle_file))
+app.add_handler(MessageHandler(filters.TEXT & filters.Regex("^(🔗 রেফার|🏆 টপ রেফার)$") & filters.ChatType.PRIVATE, handle_bottom))
+app.add_handler(MessageHandler((filters.Document.ALL | filters.PHOTO | filters.VIDEO | filters.AUDIO) & filters.ChatType.PRIVATE, handle_file))
 app.run_polling()
