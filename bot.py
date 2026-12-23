@@ -1,9 +1,8 @@
-import os, json, asyncio, random, string
+import os, json, asyncio, random, string, time
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, ContextTypes, filters
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
-ADMIN_ID = os.getenv("ADMIN_ID", "")
 FACEBOOK_URL = os.getenv("FACEBOOK_URL", "https://www.facebook.com/profile.php?id=61597096690140")
 CH1 = os.getenv("CHANNEL_1", "@rhlikebot")
 CH2 = os.getenv("CHANNEL_2", "-1005916948342")
@@ -19,6 +18,16 @@ def save_db(db):
     with open(DB_FILE,"w") as f: json.dump(db,f)
 db = load_db()
 if "files" not in db: db["files"] = {}
+if "refs" not in db: db["refs"] = {}
+
+def get_user(uid):
+    if uid not in db["users"]:
+        db["users"][uid] = {"points":0, "refs":0, "vip_until":0}
+    u = db["users"][uid]
+    if "points" not in u: u["points"] = u.get("refs",0)
+    if "refs" not in u: u["refs"] = 0
+    if "vip_until" not in u: u["vip_until"] = 0
+    return u
 
 def main_menu():
     return InlineKeyboardMarkup([
@@ -43,6 +52,21 @@ async def check_all(update, context):
 
 def gen_code():
     return ''.join(random.choices(string.ascii_letters + string.digits, k=8))
+
+def vip_text(u):
+    now = int(time.time())
+    if u.get("vip_until",0) > now:
+        left = u["vip_until"] - now
+        days = left // 86400
+        hours = (left % 86400) // 3600
+        return f"👑 VIP চালু আছে - বাকি: {days} দিন {hours} ঘন্টা"
+    return "❌ VIP চালু নাই"
+
+def refer_text(username, uid):
+    u = get_user(uid)
+    link = f"https://t.me/{username}?start=ref_{uid}"
+    save_db(db)
+    return f"🔗 আপনার রেফার লিংক:\n{link}\n\n👤 আপনার রেফার: {u['refs']} টা\n⭐ আপনার পয়েন্ট: {u['points']} পয়েন্ট\n\n{vip_text(u)}\n\n📌 নিয়ম:\n• ১ রেফার = ১ পয়েন্ট\n• ৭ পয়েন্ট হইলেই ৩ দিনের VIP (অটো লাইক) অটো চালু হবে\n• ১৪ রেফার = ৬ দিন VIP\n• VIP শেষ হইলে আবার ৭ রেফার করতে হবে\n\nDeveloper by RH CEO RAFI"
 
 async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.message
@@ -71,63 +95,60 @@ async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except:
         username = "rh_file_store_bot"
     link = f"https://t.me/{username}?start=file_{code}"
-    await msg.reply_text(f"✅ ফাইল সেভ হইছে!\n\n🔗 আপনার লিংক:\n{link}\n\nএই লিংকটা কপি করে সবাইকে দেন। লিংকে চাপ দিলে ভেরিফাই করে ফাইল পাবে।\n\nDeveloper by RH Hacker")
-
-async def send_stored_file(update, context, code):
-    data = db["files"].get(code)
-    if not data:
-        await update.message.reply_text("❌ এই ফাইলটা পাওয়া যায় নাই।")
-        return
-    try: await update.message.delete()
-    except: pass
-    msg = await update.message.reply_text("✅ ভেরিফাই সফল! ফাইল পাঠাচ্ছি...")
-    try:
-        if data["type"] == "photo":
-            await update.message.reply_photo(data["file_id"], caption=data.get("caption",""))
-        elif data["type"] == "video":
-            await update.message.reply_video(data["file_id"], caption=data.get("caption",""))
-        elif data["type"] == "audio":
-            await update.message.reply_audio(data["file_id"], caption=data.get("caption",""))
-        else:
-            await update.message.reply_document(data["file_id"], caption=data.get("caption",""))
-        await asyncio.sleep(5)
-        try: await msg.delete()
-        except: pass
-    except:
-        await update.message.reply_text("ফাইল পাঠাতে সমস্যা হইছে।")
+    await msg.reply_text(f"✅ ফাইল সেভ হইছে!\n\n🔗 আপনার লিংক:\n{link}\n\nএই লিংকটা কপি করে সবাইকে দেন। লিংকে চাপ দিলে ভেরিফাই করে ফাইল পাবে।\n\nDeveloper by RH CEO RAFI")
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = str(update.effective_user.id)
+    get_user(uid)
     if context.args and context.args[0].startswith("ref_"):
         ref_id = context.args[0].replace("ref_", "")
-        if ref_id != uid and uid not in db["users"]:
-            db["refs"][ref_id] = db["refs"].get(ref_id, 0) + 1
-            db["users"][uid] = {"ref_by": ref_id}
-            save_db(db)
-            try: await context.bot.send_message(ref_id, f"🎉 নতুন রেফার! এখন মোট: {db['refs'][ref_id]} টা")
-            except: pass
+        if ref_id != uid:
+            if "ref_by" not in db["users"][uid] or not db["users"][uid].get("counted"):
+                db["users"][uid]["ref_by"] = ref_id
+                db["users"][uid]["counted"] = True
+                ru = get_user(ref_id)
+                ru["refs"] += 1
+                ru["points"] += 1
+                db["refs"][ref_id] = ru["refs"]
+                while ru["points"] >= 7:
+                    ru["points"] -= 7
+                    now = int(time.time())
+                    if ru.get("vip_until",0) > now:
+                        ru["vip_until"] += (3*24*3600)
+                    else:
+                        ru["vip_until"] = now + (3*24*3600)
+                    try: await context.bot.send_message(ref_id, f"🎉 অভিনন্দন!\nআপনার ৭ রেফার সম্পূর্ণ হইছে।\n👑 ৩ দিনের VIP (অটো লাইক) চালু / বাড়ানো হইছে!\n{vip_text(ru)}\n⭐ বাকি পয়েন্ট: {ru['points']}\n\nDeveloper by RH CEO RAFI")
+                    except: pass
+                if ru["points"] > 0:
+                    try: await context.bot.send_message(ref_id, f"🎉 নতুন রেফার! +১ পয়েন্ট\n\n👤 মোট রেফার: {ru['refs']} টা\n⭐ মোট পয়েন্ট: {ru['points']} / ৭\n{vip_text(ru)}")
+                    except: pass
+                save_db(db)
     if uid not in db["users"]:
-        db["users"][uid] = {}
-        save_db(db)
+        db["users"][uid] = {"points":0,"refs":0,"vip_until":0}
+    save_db(db)
     if context.args and context.args[0].startswith("file_"):
         code = context.args[0].replace("file_", "")
         context.user_data["pending_file"] = code
-        ok = await check_all(update, context)
-        if ok:
-            await send_stored_file(update, context, code)
-        else:
-            await update.message.reply_text("👋 স্বাগতম RH FiLE STORE এ!\n\nফাইল পাইতে প্রথমে নিচের সবগুলোতে জয়েন করুন, তারপর Verify চাপুন।\n\nDeveloper by RH Hacker", reply_markup=main_menu())
+        await update.message.reply_text("👋 স্বাগতম RH FiLE STORE এ!\n\nফাইল পাইতে প্রথমে নিচের সবগুলোতে জয়েন করুন, তারপর ✅ Verify করুন বাটনে চাপ দিন।\nজয়েন থাকলেও Verify চাপতেই হবে।\n\nDeveloper by RH CEO RAFI", reply_markup=main_menu())
         return
-    ok = await check_all(update, context)
-    if ok:
-        await update.message.reply_text("👋 আপনি ভেরিফাই করা আছেন।\nফাইল পাইতে ফাইলের লিংকে চাপ দিন।", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔗 রেফার", callback_data="refer"), InlineKeyboardButton("🏆 টপ রেফার", callback_data="top")]]))
-    else:
-        await update.message.reply_text("👋 স্বাগতম RH FiLE STORE এ!\n\nপ্রথমে নিচের সবগুলোতে জয়েন করুন, তারপর Verify চাপুন।\n\nDeveloper by RH Hacker", reply_markup=main_menu())
+    await update.message.reply_text("👋 স্বাগতম RH FiLE STORE এ!\n\nপ্রথমে নিচের সবগুলোতে জয়েন করুন, তারপর ✅ Verify করুন বাটনে চাপ দিন।\nজয়েন থাকলেও Verify চাপতেই হবে।\n\nDeveloper by RH CEO RAFI", reply_markup=main_menu())
+
+async def refer_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    uid = str(update.effective_user.id)
+    get_user(uid)
+    save_db(db)
+    try:
+        me = await context.bot.get_me()
+        username = me.username
+    except:
+        username = "rh_file_store_bot"
+    await update.message.reply_text(refer_text(username, uid))
 
 async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     q = update.callback_query
     await q.answer()
     uid = str(q.from_user.id)
+    get_user(uid)
     if q.data == "verify":
         ok = await check_all(update, context)
         if ok:
@@ -148,6 +169,9 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         except: pass
                     except: await q.message.reply_text("ফাইল পাঠাতে সমস্যা হইছে।")
                     return
+                else:
+                    await q.message.reply_text("❌ এই ফাইলটা পাওয়া যায় নাই।")
+                    return
             await q.message.reply_text("✅ ভেরিফাই সফল!\nএখন ফাইলের লিংকে চাপ দিন।", reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🔗 রেফার", callback_data="refer"), InlineKeyboardButton("🏆 টপ রেফার", callback_data="top")]]))
         else:
             await q.message.reply_text("❌ এখনো সব চ্যানেলে জয়েন করেন নাই।\nআবার ৩টা চ্যানেলে জয়েন করে Verify চাপুন।", reply_markup=main_menu())
@@ -156,19 +180,18 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             me = await context.bot.get_me()
             username = me.username
         except: username = "rh_file_store_bot"
-        link = f"https://t.me/{username}?start=ref_{uid}"
-        total = db["refs"].get(uid, 0)
-        await q.message.reply_text(f"🔗 আপনার রেফার লিংক:\n{link}\n\nআপনার মোট রেফার: {total} টা\n৭টা রেফার হইলে ৩ দিনের VIP চালু হবে।")
+        await q.message.reply_text(refer_text(username, uid))
     elif q.data == "top":
-        top = sorted(db["refs"].items(), key=lambda x: x[1], reverse=True)[:10]
+        users = sorted(db["users"].items(), key=lambda x: x[1].get("refs",0), reverse=True)[:10]
         txt = "🏆 টপ রেফার:\n\n"
-        for i, (u, c) in enumerate(top, 1):
-            txt += f"{i}. {u} - {c} টা\n"
-        if not top: txt += "এখনো কেউ রেফার করে নাই।"
+        for i, (u, d) in enumerate(users, 1):
+            txt += f"{i}. {u} - {d.get('refs',0)} রেফার | {d.get('points',0)} পয়েন্ট\n"
+        if not users: txt += "এখনো কেউ রেফার করে নাই।"
         await q.message.reply_text(txt)
 
 app = Application.builder().token(BOT_TOKEN).build()
 app.add_handler(CommandHandler("start", start))
+app.add_handler(CommandHandler("refer", refer_cmd))
 app.add_handler(CallbackQueryHandler(button))
 app.add_handler(MessageHandler(filters.Document.ALL | filters.PHOTO | filters.VIDEO | filters.AUDIO, handle_file))
 app.run_polling()
