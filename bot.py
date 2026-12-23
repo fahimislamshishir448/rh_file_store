@@ -1,186 +1,155 @@
-import os, time, json
-from datetime import datetime
+import json, os, uuid, time
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, CallbackQueryHandler, filters
+from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, ContextTypes, filters
 
-TOKEN = os.environ.get("BOT_TOKEN")
+BOT_TOKEN = os.environ.get("BOT_TOKEN")
 ADMIN_ID = 8901630372
+FB_LINK = "https://www.facebook.com/profile.php?id=61597096690140"
+CHANNELS = ["@rhlikebot", "@rhregionhacker", -1005916948342]
+PRIVATE_CHANNEL_LINK = "https://t.me/+Nxo5iQ_neM5jYTQ1"
 
-CHANNELS = ["@rhregionhacker", -1005916948342, -1005902625851]
-CHANNEL_LINKS = ["https://t.me/rhregionhacker", "https://t.me/+P1ilmkpygW5mZv1", "https://t.me/+Nx5i0_peM5iYTO1"]
+DB_FILE = "db.json"
+if not os.path.exists(DB_FILE):
+    with open(DB_FILE, "w") as f: json.dump({"files": {}, "users": {}}, f)
 
-DATA_FILE = "data.json"
-
-def load_data():
-    if os.path.exists(DATA_FILE):
-        try:
-            with open(DATA_FILE, "r") as f:
-                d = json.load(f)
-                for k, v in d.get("users", {}).items():
-                    v["referrals"] = set(v.get("referrals", []))
-                return d
-        except: pass
-    return {"files": {}, "users": {}}
-
-def save_data():
-    try:
-        d = {"files": files, "users": {}}
-        for k, v in users.items():
-            d["users"][str(k)] = {"referrals": list(v["referrals"]), "premium_until": v["premium_until"], "referred_by": v["referred_by"]}
-        with open(DATA_FILE, "w") as f:
-            json.dump(d, f)
-    except: pass
-
-data = load_data()
-files = data["files"]
-users = {}
-for k, v in data["users"].items():
-    users[int(k)] = v
-
-def get_user(uid):
-    if uid not in users:
-        users[uid] = {"referrals": set(), "premium_until": 0, "referred_by": None}
-    return users[uid]
-
-def is_premium(uid):
-    return get_user(uid)["premium_until"] > time.time()
-
-async def is_joined(context, user_id):
-    for ch in CHANNELS:
-        try:
-            m = await context.bot.get_chat_member(ch, user_id)
-            if m.status not in ["member", "administrator", "creator"]:
-                return False
-        except: return False
-    return True
+def load_db():
+    with open(DB_FILE) as f: return json.load(f)
+def save_db(d):
+    with open(DB_FILE, "w") as f: json.dump(d, f, indent=2)
 
 def join_keyboard():
-    buttons = []
-    for i, link in enumerate(CHANNEL_LINKS):
-        buttons.append([InlineKeyboardButton(f"📢 Channel {i+1} Join করুন", url=link)])
-    buttons.append([InlineKeyboardButton("✅ Verify - আমি Join করছি", callback_data="check_join")])
-    return InlineKeyboardMarkup(buttons)
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("1️⃣ 👍 ফেসবুক পেজ ফলো করুন", url=FB_LINK)],
+        [InlineKeyboardButton("2️⃣ 📢 চ্যানেল ১ জয়েন করুন", url=PRIVATE_CHANNEL_LINK)],
+        [InlineKeyboardButton("3️⃣ 📢 চ্যানেল ২ জয়েন করুন", url="https://t.me/rhlikebot")],
+        [InlineKeyboardButton("4️⃣ 📢 চ্যানেল ৩ জয়েন করুন", url="https://t.me/rhregionhacker")],
+        [InlineKeyboardButton("✅ Verify করুন", callback_data="verify")]
+    ])
 
-async def start_with_code(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def check_joined(bot, user_id):
+    for ch in CHANNELS:
+        try:
+            m = await bot.get_chat_member(ch, user_id)
+            if m.status in ['left', 'kicked']:
+                return False, ch
+        except:
+            return False, ch
+    return True, None
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    db = load_db()
     user = update.effective_user
-    uid = user.id
-    me = get_user(uid)
-    bot_username = (await context.bot.get_me()).username
-    if context.args:
-        arg = context.args[0]
-        if arg.startswith("ref_"):
-            try:
-                referrer_id = int(arg.replace("ref_", ""))
-                if referrer_id != uid and me["referred_by"] is None:
-                    me["referred_by"] = referrer_id
-                    ref_user = get_user(referrer_id)
-                    ref_user["referrals"].add(uid)
-                    save_data()
-                    count = len(ref_user["referrals"])
-                    if count == 7 and not is_premium(referrer_id):
-                        ref_user["premium_until"] = time.time() + (3 * 24 * 60 * 60)
-                        save_data()
-                        try: await context.bot.send_message(referrer_id, "🎉 অভিনন্দন! আপনার ৭টা Refer হয়ে গেছে!\n\n🔥 আপনার ৩ দিনের Auto Like চালু হয়ে গেছে!")
-                        except: pass
-                    else:
-                        try: await context.bot.send_message(referrer_id, f"👥 নতুন Refer! এখন মোট: {count}/7\nআর {7-count} জন হলেই ৩ দিনের Auto Like পাবেন!")
-                        except: pass
-            except: pass
-        elif arg.isdigit():
-            if not await is_joined(context, uid):
-                await update.message.reply_text("⚠️ ফাইল পেতে হলে আগে সব চ্যানেলে Join করতে হবে!", reply_markup=join_keyboard())
-                return
-            file_id = files.get(arg)
-            if file_id:
-                await update.message.reply_document(document=file_id, caption=f"ফাইল কোড: {arg}")
-                return
-    if not await is_joined(context, uid):
-        await update.message.reply_text("⚠️ ফাইল পেতে হলে আগে নিচের সব চ্যানেলে Join করতে হবে!\n\nJoin করে ✅ Verify বাটনে চাপ দিন.", reply_markup=join_keyboard())
+    uid = str(user.id)
+    if uid not in db["users"]:
+        db["users"][uid] = {"verified": False, "referrals": [], "referral_count": 0, "premium_until": 0}
+    u = db["users"][uid]
+    args = context.args
+    if args and args[0].startswith("ref_"):
+        ref_id = args[0].replace("ref_", "")
+        if ref_id != uid and uid not in db["users"].get(ref_id, {}).get("referrals", []):
+            if ref_id not in db["users"]:
+                db["users"][ref_id] = {"verified": False, "referrals": [], "referral_count": 0, "premium_until": 0}
+            db["users"][ref_id]["referrals"].append(uid)
+            db["users"][ref_id]["referral_count"] = len(db["users"][ref_id]["referrals"])
+            if db["users"][ref_id]["referral_count"] >= 7:
+                db["users"][ref_id]["premium_until"] = time.time() + (3*24*3600)
+                try:
+                    await context.bot.send_message(chat_id=int(ref_id), text="🎉 অভিনন্দন! ৭টা রেফার সম্পূর্ণ!\n✅ ৩ দিনের Auto Like চালু হয়ে গেছে!")
+                except: pass
+            save_db(db)
+    if not args or args[0].startswith("ref_"):
+        ref_link = f"https://t.me/{context.bot.username}?start=ref_{user.id}"
+        prem = "ON ✅" if u["premium_until"] > time.time() else "OFF ❌"
+        await update.message.reply_text(f"👋 হ্যালো {user.first_name}!\n\n👥 রেফার: {u['referral_count']}/7\n❤️ Auto Like: {prem}\n\n🎁 ৭ জনকে রেফার করলে ৩ দিনের Auto Like ফ্রি!\n\n🔗 আপনার লিংক:\n`{ref_link}`", parse_mode="Markdown")
+        save_db(db)
         return
-    premium_text = ""
-    if is_premium(uid):
-        left = datetime.fromtimestamp(me["premium_until"]).strftime("%d/%m %I:%M %p")
-        premium_text = f"\n\n🔥 Auto Like চালু আছে! শেষ হবে: {left}"
-    save_data()
-    await update.message.reply_text(f"Hi {user.first_name}! ✅ আপনি Verified.{premium_text}\n\n📁 ফাইল পাঠালে আমি লিংক বানিয়ে দিবো।\n👥 /refer - আপনার Refer লিংক দেখুন\n⭐ /premium - আপনার Auto Like স্ট্যাটাস দেখুন\n\nফাইল পেতে: /get <code>")
+    file_code = args[0].replace("file_", "")
+    context.user_data['want_file'] = file_code
+    if not u["verified"]:
+        await update.message.reply_text("⚠️ ফাইল পেতে প্রথমে ফেসবুক পেজ ফলো করুন, তারপর সবগুলো চ্যানেল জয়েন করুন।\n\nতারপর ✅ Verify বাটনে চাপ দিন।\nজয়েন থাকলেও Verify না করলে ফাইল পাবেন না।", reply_markup=join_keyboard())
+        save_db(db)
+        return
+    await send_file(update, context, file_code)
+    save_db(db)
 
-async def refer_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    uid = update.effective_user.id
-    me = get_user(uid)
-    bot_username = (await context.bot.get_me()).username
-    count = len(me["referrals"])
-    link = f"https://t.me/{bot_username}?start=ref_{uid}"
-    await update.message.reply_text(f"👥 আপনার Refer লিংক:\n{link}\n\n📊 আপনার Refer: {count}/7\n\n৭ জন Refer করলেই ৩ দিনের Auto Like ফ্রি পাবেন!")
-
-async def premium_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    uid = update.effective_user.id
-    me = get_user(uid)
-    if is_premium(uid):
-        left = datetime.fromtimestamp(me["premium_until"]).strftime("%d/%m %I:%M %p")
-        await update.message.reply_text(f"🔥 আপনার Auto Like চালু আছে!\nশেষ হবে: {left}")
-    else:
-        await update.message.reply_text(f"❌ আপনার Auto Like চালু নাই।\nআপনার Refer: {len(me['referrals'])}/7\n৭টা Refer করলেই ৩ দিনের Auto Like পাবেন।\nদেখতে: /refer")
-
-async def check_join_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def verify_btn(update: Update, context: ContextTypes.DEFAULT_TYPE):
     query = update.callback_query
     await query.answer()
-    uid = query.from_user.id
-    if await is_joined(context, uid):
-        await query.edit_message_text("✅ Verify হয়ে গেছে!\n\nএখন আমাকে ফাইল পাঠান, আমি লিংক বানিয়ে দিবো।\nRefer লিংক পেতে: /refer লিখুন")
-    else:
-        await query.answer("❌ এখনো সব চ্যানেলে Join করেন নাই!", show_alert=True)
-
-async def save_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    uid = update.effective_user.id
-    if not await is_joined(context, uid):
-        await update.message.reply_text("⚠️ আগে সব চ্যানেলে Join করে Verify করতে হবে!", reply_markup=join_keyboard())
+    db = load_db()
+    uid = str(query.from_user.id)
+    ok, missing = await check_joined(context.bot, query.from_user.id)
+    if not ok:
+        await query.answer(f"❌ আপনি এখনো {missing} জয়েন করেন নাই!", show_alert=True)
         return
+    if uid not in db["users"]:
+        db["users"][uid] = {"verified": False, "referrals": [], "referral_count": 0, "premium_until": 0}
+    db["users"][uid]["verified"] = True
+    save_db(db)
+    await query.message.edit_text("✅ ভেরিফাই সফল! ফাইল পাঠাচ্ছি...")
+    file_code = context.user_data.get('want_file')
+    if file_code:
+        await send_file_from_query(query, context, file_code)
+
+async def send_file(update, context, file_code):
+    db = load_db()
+    if file_code not in db["files"]:
+        await update.message.reply_text("❌ এই ফাইলটি পাওয়া যায়নি।")
+        return
+    data = db["files"][file_code]
+    await send_by_type(update.message, data)
+
+async def send_file_from_query(query, context, file_code):
+    db = load_db()
+    if file_code not in db["files"]: return
+    data = db["files"][file_code]
+    chat_id = query.message.chat_id
+    if data['type'] == 'document':
+        await context.bot.send_document(chat_id, data['file_id'], caption=data.get('caption',''))
+    elif data['type'] == 'video':
+        await context.bot.send_video(chat_id, data['file_id'], caption=data.get('caption',''))
+    elif data['type'] == 'photo':
+        await context.bot.send_photo(chat_id, data['file_id'], caption=data.get('caption',''))
+
+async def send_by_type(message, data):
+    if data['type'] == 'document':
+        await message.reply_document(data['file_id'], caption=data.get('caption',''))
+    elif data['type'] == 'video':
+        await message.reply_video(data['file_id'], caption=data.get('caption',''))
+    elif data['type'] == 'photo':
+        await message.reply_photo(data['file_id'], caption=data.get('caption',''))
+    elif data['type'] == 'text':
+        await message.reply_text(data['text'])
+
+async def admin_upload(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_user.id != ADMIN_ID:
+        return
+    db = load_db()
+    code = str(uuid.uuid4())[:8]
     msg = update.message
-    file_id = None
-    file_name = "file"
+    data = {"caption": msg.caption or ""}
     if msg.document:
-        file_id = msg.document.file_id
-        file_name = msg.document.file_name or "file"
-    elif msg.photo:
-        file_id = msg.photo[-1].file_id
-        file_name = "photo.jpg"
+        data.update({"type": "document", "file_id": msg.document.file_id})
     elif msg.video:
-        file_id = msg.video.file_id
-        file_name = "video.mp4"
-    elif msg.audio:
-        file_id = msg.audio.file_id
-        file_name = "audio.mp3"
+        data.update({"type": "video", "file_id": msg.video.file_id})
+    elif msg.photo:
+        data.update({"type": "photo", "file_id": msg.photo[-1].file_id})
+    elif msg.text and not msg.text.startswith("/"):
+        data.update({"type": "text", "text": msg.text})
     else:
-        await msg.reply_text("এই ধরনের ফাইল সাপোর্ট করে না।")
         return
-    code = str(len(files) + 1)
-    files[code] = file_id
-    save_data()
+    db["files"][code] = data
+    save_db(db)
     bot_username = (await context.bot.get_me()).username
-    await msg.reply_text(f"✅ সেভ হইছে! (এখন আর মুছবে না)\n\nফাইল: {file_name}\nকোড: {code}\nলিংক: https://t.me/{bot_username}?start={code}")
+    link = f"https://t.me/{bot_username}?start=file_{code}"
+    await msg.reply_text(f"✅ ফাইল সেভ হয়েছে!\n\n🔗 লিংক:\n`{link}`", parse_mode="Markdown")
 
-async def get_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    uid = update.effective_user.id
-    if not await is_joined(context, uid):
-        await update.message.reply_text("⚠️ ফাইল পেতে হলে আগে সব চ্যানেলে Join করে Verify করতে হবে!", reply_markup=join_keyboard())
-        return
-    if not context.args:
-        await update.message.reply_text("ব্যবহার: /get <code>\nযেমন: /get 1")
-        return
-    code = context.args[0]
-    file_id = files.get(code)
-    if not file_id:
-        await update.message.reply_text("এই কোডে কোনো ফাইল পাওয়া যায়নি।")
-        return
-    await update.message.reply_document(document=file_id, caption=f"ফাইল কোড: {code}")
+def main():
+    app = Application.builder().token(BOT_TOKEN).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CallbackQueryHandler(verify_btn, pattern="verify"))
+    app.add_handler(MessageHandler(filters.ATTACHMENT | filters.TEXT & ~filters.COMMAND, admin_upload))
+    print("Bot Running...")
+    app.run_polling()
 
 if __name__ == "__main__":
-    app = ApplicationBuilder().token(TOKEN).build()
-    app.add_handler(CommandHandler("start", start_with_code))
-    app.add_handler(CommandHandler("get", get_file))
-    app.add_handler(CommandHandler("refer", refer_cmd))
-    app.add_handler(CommandHandler("premium", premium_cmd))
-    app.add_handler(CallbackQueryHandler(check_join_callback, pattern="check_join"))
-    app.add_handler(MessageHandler(filters.Document.ALL | filters.PHOTO | filters.VIDEO | filters.AUDIO, save_file))
-    print("Bot is running...")
-    app.run_polling()
+    main()
