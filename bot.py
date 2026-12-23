@@ -1,4 +1,4 @@
-import os, json, asyncio, random, string, time
+import os, json, asyncio, random, string, time, requests
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton, Update
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, ContextTypes, filters
 
@@ -9,17 +9,30 @@ CH2 = os.getenv("CHANNEL_2", "-1005916948342")
 CH3 = os.getenv("CHANNEL_3", "@rhregionhacker")
 CHANNELS = [CH1, CH2, CH3]
 
-if os.path.exists("/data"):
-    DB_FILE = "/data/db.json"
-else:
-    DB_FILE = "db.json"
+BIN_ID = "6b2c298220bef432c7420024"
+API_KEY = "$2a$10$9.bMPtTAbLy6HAnOZ7lqJuwify6WCy39bBnO4ONCShfD5JuTFIdba"
+HEADERS = {"X-Master-Key": API_KEY, "Content-Type": "application/json"}
 
 def load_db():
     try:
-        with open(DB_FILE) as f: return json.load(f)
-    except: return {"users":{}, "refs":{}, "files":{}}
+        r = requests.get(f"https://api.jsonbin.io/v3/b/{BIN_ID}/latest", headers={"X-Master-Key": API_KEY}, timeout=10)
+        data = r.json().get("record", {})
+        if not isinstance(data, dict): return {"users":{}, "refs":{}, "files":{}}
+        if "users" not in data: data["users"] = {}
+        if "refs" not in data: data["refs"] = {}
+        if "files" not in data: data["files"] = {}
+        return data
+    except:
+        try:
+            with open("db.json") as f: return json.load(f)
+        except: return {"users":{}, "refs":{}, "files":{}}
 def save_db(db):
-    with open(DB_FILE,"w") as f: json.dump(db,f)
+    try:
+        requests.put(f"https://api.jsonbin.io/v3/b/{BIN_ID}", headers=HEADERS, json=db, timeout=10)
+    except: pass
+    try:
+        with open("db.json","w") as f: json.dump(db,f)
+    except: pass
 db = load_db()
 if "files" not in db: db["files"] = {}
 if "refs" not in db: db["refs"] = {}
@@ -139,6 +152,14 @@ def top_text():
         if not found:
             fake_id = f"restore_{uname}"
             all_users[fake_id] = {"name": uname, "username": uname, "refs": refs, "points": points}
+    # Md - টপ ২ - নাম দিয়ে
+    found_md = False
+    for uid, d in all_users.items():
+        if (d.get("name") or "") == "Md":
+            found_md = True
+            break
+    if not found_md:
+        all_users["restore_Md"] = {"name": "Md", "username": "", "refs": 2, "points": 2}
     users = sorted(all_users.items(), key=lambda x: x[1].get("refs",0), reverse=True)[:10]
     txt = "🏆 টপ রেফার - প্রতিযোগিতা চলতেছে:\n\n"
     for i, (u_id, d) in enumerate(users, 1):
