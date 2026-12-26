@@ -1,6 +1,6 @@
 import os, random, string, time, requests, re
 from datetime import datetime, timezone, timedelta
-from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton, Update
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton, ChatPermissions, Update
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, ContextTypes, filters
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
@@ -162,6 +162,31 @@ def has_link(msg):
 def is_forward(msg):
     return bool(getattr(msg, "forward_origin", None) or getattr(msg, "forward_from", None) or getattr(msg, "forward_from_chat", None))
 
+def is_inbox_call(text):
+    cleaned_all = re.sub(r"[^a-z\u0980-\u09ff]", "", text)
+    if "inbox" in cleaned_all or "ইনবক্স" in cleaned_all:
+        return True
+    for token in text.split():
+        cleaned = re.sub(r"[^a-z\u0980-\u09ff]", "", token)
+        if cleaned in ["ib", "inbox", "ইনবক্স"]:
+            return True
+    return bool(re.search(r"\bi[^a-z0-9]*b\b", text))
+
+async def welcome_new(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.message
+    if not msg or not msg.new_chat_members: return
+    group_name = update.effective_chat.title or "আমাদের"
+    refresh_db()
+    for member in msg.new_chat_members:
+        if member.is_bot: continue
+        u = get_user(str(member.id))
+        u["name"] = member.first_name or ""; u["username"] = member.username or ""
+        name = f"@{member.username}" if member.username else member.first_name
+        try:
+            await context.bot.send_message(update.effective_chat.id, f"👋 ওয়েলকাম {name} ❤️\n\n🎉 ᎡНܔ CEO᚛RAFI এর {group_name} গ্রুপে স্বাগতম!\n\n📌 গ্রুপের নিয়ম:\n🚫 লিংক / ফরওয়ার্ড করা যাবে না\n🎤 ভয়েসে প্রচার করা যাবে না\n🤝 সবাই মিলে সুন্দর করে আড্ডা দেন\n\nDeveloper by RH CEO RAFI")
+        except: pass
+    save_db()
+
 async def group_moderation(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.message
     if not msg or update.effective_chat.type not in ["group", "supergroup"]: return
@@ -172,17 +197,34 @@ async def group_moderation(update: Update, context: ContextTypes.DEFAULT_TYPE):
         u["name"] = user.first_name or ""; u["username"] = user.username or ""
         save_db()
     if await is_group_admin(update, context): return
+    name = f"@{user.username}" if user and user.username else (user.first_name if user else "ভাই")
+    if msg.voice or msg.video_note:
+        try: await msg.delete()
+        except: pass
+        try: await context.bot.send_message(update.effective_chat.id, f"🚫 {name}\nভয়েসে প্রচার করিস কেন,,??\nগ্রুপ কি তোর বাপের,,,,?? 😂")
+        except: pass
+        return
     text = (msg.text or msg.caption or "").lower()
     if has_link(msg) or is_forward(msg):
         try: await msg.delete()
         except: pass
-        name = f"@{user.username}" if user and user.username else (user.first_name if user else "ভাই")
-        try: await context.bot.send_message(update.effective_chat.id, f"🚫 {name}, গ্রুপে লিংক / ফরওয়ার্ড করা নিষেধ!\nAdmin ছাড়া কেউ লিংক দিলে অটো ডিলিট হয়ে যাবে।")
+        try: await context.bot.send_message(update.effective_chat.id, f"🚫 {name}\nগ্রুপে লিংক দিলি কেন,,??\nগ্রুপ কি তোর বাপের,,,,?? 😂")
         except: pass
         return
-    if re.search(r"\b(inbox|ib)\b", text) or "ইনবক্স" in text:
+    if is_inbox_call(text):
         try: await msg.reply_text("⚠️ সাবধান! কেউ কাউকে ইনবক্সে ডাকলে, চিপায় নিয়ে সহবাস করে দিলে অ্যাডমিন দায়ী থাকবে না! তাই সাবধান 😂")
         except: pass
+
+def resolve_target(update, context):
+    args = list(context.args or [])
+    if update.message.reply_to_message and update.message.reply_to_message.from_user:
+        tu = update.message.reply_to_message.from_user
+        return tu.id, (f"@{tu.username}" if tu.username else tu.first_name), args
+    if args:
+        found_id, found = find_user(args[0])
+        if found_id:
+            return int(found_id), display_name(found_id, found), args[1:]
+    return None, "", args
 
 async def ban_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type not in ["group", "supergroup"]:
@@ -190,14 +232,7 @@ async def ban_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await is_group_admin(update, context):
         await update.message.reply_text("❌ এইটা শুধু Admin এর জন্য।"); return
     refresh_db()
-    target_id = None; target_name = ""
-    if update.message.reply_to_message and update.message.reply_to_message.from_user:
-        tu = update.message.reply_to_message.from_user
-        target_id = tu.id; target_name = f"@{tu.username}" if tu.username else tu.first_name
-    elif context.args:
-        found_id, found = find_user(context.args[0])
-        if found_id:
-            target_id = int(found_id); target_name = display_name(found_id, found)
+    target_id, target_name, _ = resolve_target(update, context)
     if not target_id:
         await update.message.reply_text("❌ এই ইউজারকে পাওয়া যায় নাই।\nওর মেসেজে রিপ্লাই দিয়ে /ban লিখেন, তাহলেই হবে।"); return
     try:
@@ -212,14 +247,7 @@ async def unban_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not await is_group_admin(update, context):
         await update.message.reply_text("❌ এইটা শুধু Admin এর জন্য।"); return
     refresh_db()
-    target_id = None; target_name = ""
-    if update.message.reply_to_message and update.message.reply_to_message.from_user:
-        tu = update.message.reply_to_message.from_user
-        target_id = tu.id; target_name = f"@{tu.username}" if tu.username else tu.first_name
-    elif context.args:
-        found_id, found = find_user(context.args[0])
-        if found_id:
-            target_id = int(found_id); target_name = display_name(found_id, found)
+    target_id, target_name, _ = resolve_target(update, context)
     if not target_id:
         await update.message.reply_text("❌ এই ইউজারকে পাওয়া যায় নাই। ID দিয়ে লিখেন: /unban 123456789"); return
     try:
@@ -227,6 +255,32 @@ async def unban_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"✅ ব্যান খোলা হইছে: {target_name}")
     except:
         await update.message.reply_text("❌ ব্যান খোলা যায় নাই। বটের Admin পারমিশন চেক করেন।")
+
+async def mute_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat.type not in ["group", "supergroup"]:
+        await update.message.reply_text("❌ /mute গ্রুপের ভিতরে লিখতে হবে।"); return
+    if not await is_group_admin(update, context):
+        await update.message.reply_text("❌ এইটা শুধু Admin এর জন্য।"); return
+    refresh_db()
+    args = [a.lower() for a in (context.args or [])]
+    off = "off" in args
+    seconds = 60
+    for a in args:
+        if a.isdigit() and len(a) < 10:
+            seconds = int(a)
+    target_id, target_name, _ = resolve_target(update, context)
+    if not target_id:
+        await update.message.reply_text("❌ এই ইউজারকে পাওয়া যায় নাই।\nএইভাবে লিখেন: /mute @username 60\nঅথবা ওর মেসেজে রিপ্লাই দিয়ে: /mute 60"); return
+    try:
+        if off:
+            await context.bot.restrict_chat_member(update.effective_chat.id, target_id, permissions=ChatPermissions(can_send_messages=True, can_send_audios=True, can_send_documents=True, can_send_photos=True, can_send_videos=True, can_send_video_notes=True, can_send_voice_notes=True, can_send_polls=True, can_send_other_messages=True, can_add_web_page_previews=True))
+            await update.message.reply_text(f"🔊 মিউট ছেড়ে দেওয়া হইছে: {target_name}")
+        else:
+            if seconds < 30: seconds = 30
+            await context.bot.restrict_chat_member(update.effective_chat.id, target_id, permissions=ChatPermissions(can_send_messages=False), until_date=int(time.time()) + seconds)
+            await update.message.reply_text(f"🔇 মিউট করা হইছে: {target_name}\n⏰ {seconds} সেকেন্ডের জন্য চুপ থাকবে 😂")
+    except:
+        await update.message.reply_text("❌ মিউট করা যায় নাই। বটকে গ্রুপে Admin করে Ban users পারমিশনটা চালু করেন।")
 
 async def check_all(update, context):
     for ch in CHANNELS:
@@ -292,7 +346,9 @@ async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type != "private": return
     refresh_db()
-    uid = str(update.effective_user.id); u = get_user(uid)
+    uid = str(update.effective_user.id)
+    is_new = uid not in db["users"]
+    u = get_user(uid)
     u["name"] = update.effective_user.first_name or ""; u["username"] = update.effective_user.username or ""
     try_restore(uid)
     arg = context.args[0] if context.args else ""
@@ -312,6 +368,9 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 except: pass
     u["pending_file"] = arg.replace("file_", "") if arg.startswith("file_") else None
     save_db()
+    if is_new:
+        name = f"@{update.effective_user.username}" if update.effective_user.username else update.effective_user.first_name
+        await update.message.reply_text(f"👋 ওয়েলকাম {name} ❤️\n\n🎉 ᎡНܔ CEO᚛RAFI এর RH FiLE STORE বটে স্বাগতম!", reply_markup=BOTTOM)
     await update.message.reply_text("নিচে 🔗 রেফার / 🏆 টপ রেফার বাটন চলে আসছে।", reply_markup=BOTTOM)
     await update.message.reply_text("👋 স্বাগতম RH FiLE STORE এ! V4\n\nফাইল পাইতে প্রথমে নিচের সবগুলোতে জয়েন করুন, তারপর ✅ Verify করুন বাটনে চাপ দিন।\n\nDeveloper by RH CEO RAFI", reply_markup=main_menu())
 
@@ -411,7 +470,9 @@ app.add_handler(CommandHandler("start", start, filters.ChatType.PRIVATE))
 app.add_handler(CommandHandler("admin", admin_cmd, filters.ChatType.PRIVATE))
 app.add_handler(CommandHandler("ban", ban_cmd))
 app.add_handler(CommandHandler("unban", unban_cmd))
+app.add_handler(CommandHandler("mute", mute_cmd))
 app.add_handler(CallbackQueryHandler(button))
+app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, welcome_new))
 app.add_handler(MessageHandler(filters.ChatType.GROUPS & ~filters.COMMAND, group_moderation))
 app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND & filters.ChatType.PRIVATE, handle_text))
 app.add_handler(MessageHandler((filters.Document.ALL | filters.PHOTO | filters.VIDEO | filters.AUDIO) & filters.ChatType.PRIVATE, handle_file))
