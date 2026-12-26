@@ -1,8 +1,11 @@
-import os, random, string, time, requests
+import os, random, string, time, requests, re
+from datetime import datetime, timezone, timedelta
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton, Update
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, ContextTypes, filters
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
+ADMIN_ID = os.getenv("ADMIN_ID", "")
+ADMIN_USERNAME = "rhceorafi"
 FACEBOOK_URL = os.getenv("FACEBOOK_URL", "https://www.facebook.com/profile.php?id=61597096690140")
 CHANNELS = [os.getenv("CHANNEL_1", "@rhlikebot"), os.getenv("CHANNEL_2", "-1005916948342"), os.getenv("CHANNEL_3", "@rhregionhacker")]
 BIN_ID = "6b2c298220bef432c7420024"
@@ -67,6 +70,21 @@ def display_name(uid, d):
     name = d.get("name","") or ""; username = d.get("username","") or ""
     return f"{name} (@{username})" if username and name else f"@{username}" if username else name or uid
 
+def is_admin(user):
+    return user and ((user.username or "").lower() == ADMIN_USERNAME or (ADMIN_ID and str(user.id) == ADMIN_ID))
+
+def fmt_date(ts):
+    if not ts: return "নাই"
+    dt = datetime.fromtimestamp(ts, timezone(timedelta(hours=6)))
+    return dt.strftime("%d/%m/%Y %I:%M %p")
+
+def vip_status(d):
+    now = int(time.time())
+    if d.get("vip_until",0) > now:
+        left = d["vip_until"] - now
+        return f"👑 VIP আছে, বাকি {left//86400} দিন {(left%86400)//3600} ঘন্টা, মেয়াদ শেষ: {fmt_date(d['vip_until'])}"
+    return "❌ VIP নাই"
+
 BOTTOM = ReplyKeyboardMarkup([[KeyboardButton("🔗 রেফার"), KeyboardButton("🏆 টপ রেফার")]], resize_keyboard=True, is_persistent=True)
 
 def main_menu():
@@ -78,6 +96,137 @@ def main_menu():
         [InlineKeyboardButton("✅ Verify করুন", callback_data="verify")],
         [InlineKeyboardButton("🔗 রেফার", callback_data="refer"), InlineKeyboardButton("🏆 টপ রেফার", callback_data="top")],
     ])
+
+def admin_menu():
+    return InlineKeyboardMarkup([
+        [InlineKeyboardButton("📊 মোট হিসাব", callback_data="admin_stats")],
+        [InlineKeyboardButton("👥 কে কত রেফার করছে", callback_data="admin_users")],
+        [InlineKeyboardButton("👑 VIP লিস্ট ও মেয়াদ", callback_data="admin_vips")],
+        [InlineKeyboardButton("➕ VIP চালু করুন", callback_data="admin_give")],
+        [InlineKeyboardButton("➖ VIP বন্ধ করুন", callback_data="admin_remove")],
+    ])
+
+def stats_text():
+    total_refs = sum(d.get("refs",0) for d in db["users"].values())
+    vip_count = sum(1 for d in db["users"].values() if d.get("vip_until",0) > int(time.time()))
+    return f"📊 Admin Panel\n\n👤 মোট ইউজার: {len(db['users'])} জন\n📁 মোট ফাইল: {len(db['files'])} টা\n🔗 মোট রেফার: {total_refs} টা\n👑 VIP চালু আছে: {vip_count} জনের"
+
+def users_text():
+    users = sorted(db["users"].items(), key=lambda x: x[1].get("refs",0), reverse=True)
+    if not users: return "👥 এখনো কোনো ইউজার নাই।"
+    txt = "👥 কে কত রেফার করছে:\n\n"
+    for i, (u_id, d) in enumerate(users[:30], 1):
+        txt += f"{i}. {display_name(u_id, d)}\n   🔗 রেফার: {d.get('refs',0)} টা | ⭐ পয়েন্ট: {d.get('points',0)}\n   {vip_status(d)}\n   🆔 ID: {u_id}\n\n"
+    if len(users) > 30: txt += f"...আরো {len(users)-30} জন আছে"
+    return txt
+
+def vips_text():
+    now = int(time.time())
+    vips = [(u_id, d) for u_id, d in db["users"].items() if d.get("vip_until",0) > now]
+    vips.sort(key=lambda x: x[1].get("vip_until",0))
+    if not vips: return "👑 এখন কারো VIP চালু নাই।"
+    txt = "👑 VIP লিস্ট ও মেয়াদ:\n\n"
+    for i, (u_id, d) in enumerate(vips, 1):
+        txt += f"{i}. {display_name(u_id, d)}\n   {vip_status(d)}\n   🔗 রেফার: {d.get('refs',0)} টা | 🆔 ID: {u_id}\n\n"
+    return txt
+
+def find_user(target):
+    target = target.strip().lstrip("@").lower()
+    if target.isdigit():
+        return target, get_user(target)
+    for u_id, d in db["users"].items():
+        if (d.get("username") or "").lower() == target:
+            return u_id, d
+    return None, None
+
+async def is_group_admin(update, context):
+    user = update.effective_user
+    if not user: return True
+    if is_admin(user): return True
+    if update.message and update.message.sender_chat: return True
+    try:
+        m = await context.bot.get_chat_member(update.effective_chat.id, user.id)
+        return m.status in ["creator", "administrator"]
+    except:
+        return False
+
+def has_link(msg):
+    text = (msg.text or msg.caption or "").lower()
+    if any(x in text for x in ["t.me/", "telegram.me/", "http://", "https://", "www."]):
+        return True
+    for e in list(msg.entities or []) + list(msg.caption_entities or []):
+        if e.type in ["url", "text_link"]:
+            return True
+    return False
+
+def is_forward(msg):
+    return bool(getattr(msg, "forward_origin", None) or getattr(msg, "forward_from", None) or getattr(msg, "forward_from_chat", None))
+
+async def group_moderation(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = update.message
+    if not msg or update.effective_chat.type not in ["group", "supergroup"]: return
+    user = update.effective_user
+    if user and not user.is_bot:
+        refresh_db()
+        u = get_user(str(user.id))
+        u["name"] = user.first_name or ""; u["username"] = user.username or ""
+        save_db()
+    if await is_group_admin(update, context): return
+    text = (msg.text or msg.caption or "").lower()
+    if has_link(msg) or is_forward(msg):
+        try: await msg.delete()
+        except: pass
+        name = f"@{user.username}" if user and user.username else (user.first_name if user else "ভাই")
+        try: await context.bot.send_message(update.effective_chat.id, f"🚫 {name}, গ্রুপে লিংক / ফরওয়ার্ড করা নিষেধ!\nAdmin ছাড়া কেউ লিংক দিলে অটো ডিলিট হয়ে যাবে।")
+        except: pass
+        return
+    if re.search(r"\b(inbox|ib)\b", text) or "ইনবক্স" in text:
+        try: await msg.reply_text("⚠️ সাবধান! কেউ কাউকে ইনবক্সে ডাকলে, চিপায় নিয়ে সহবাস করে দিলে অ্যাডমিন দায়ী থাকবে না! তাই সাবধান 😂")
+        except: pass
+
+async def ban_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat.type not in ["group", "supergroup"]:
+        await update.message.reply_text("❌ /ban গ্রুপের ভিতরে লিখতে হবে।"); return
+    if not await is_group_admin(update, context):
+        await update.message.reply_text("❌ এইটা শুধু Admin এর জন্য।"); return
+    refresh_db()
+    target_id = None; target_name = ""
+    if update.message.reply_to_message and update.message.reply_to_message.from_user:
+        tu = update.message.reply_to_message.from_user
+        target_id = tu.id; target_name = f"@{tu.username}" if tu.username else tu.first_name
+    elif context.args:
+        found_id, found = find_user(context.args[0])
+        if found_id:
+            target_id = int(found_id); target_name = display_name(found_id, found)
+    if not target_id:
+        await update.message.reply_text("❌ এই ইউজারকে পাওয়া যায় নাই।\nওর মেসেজে রিপ্লাই দিয়ে /ban লিখেন, তাহলেই হবে।"); return
+    try:
+        await context.bot.ban_chat_member(update.effective_chat.id, target_id)
+        await update.message.reply_text(f"🚫 ব্যান করা হইছে: {target_name}")
+    except Exception as e:
+        await update.message.reply_text("❌ ব্যান করা যায় নাই। বটকে গ্রুপে Admin করে Ban users পারমিশনটা চালু করেন।")
+
+async def unban_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat.type not in ["group", "supergroup"]:
+        await update.message.reply_text("❌ /unban গ্রুপের ভিতরে লিখতে হবে।"); return
+    if not await is_group_admin(update, context):
+        await update.message.reply_text("❌ এইটা শুধু Admin এর জন্য।"); return
+    refresh_db()
+    target_id = None; target_name = ""
+    if update.message.reply_to_message and update.message.reply_to_message.from_user:
+        tu = update.message.reply_to_message.from_user
+        target_id = tu.id; target_name = f"@{tu.username}" if tu.username else tu.first_name
+    elif context.args:
+        found_id, found = find_user(context.args[0])
+        if found_id:
+            target_id = int(found_id); target_name = display_name(found_id, found)
+    if not target_id:
+        await update.message.reply_text("❌ এই ইউজারকে পাওয়া যায় নাই। ID দিয়ে লিখেন: /unban 123456789"); return
+    try:
+        await context.bot.unban_chat_member(update.effective_chat.id, target_id, only_if_banned=True)
+        await update.message.reply_text(f"✅ ব্যান খোলা হইছে: {target_name}")
+    except:
+        await update.message.reply_text("❌ ব্যান খোলা যায় নাই। বটের Admin পারমিশন চেক করেন।")
 
 async def check_all(update, context):
     for ch in CHANNELS:
@@ -96,12 +245,12 @@ def vip_text(u):
     now = int(time.time())
     if u.get("vip_until",0) > now:
         left = u["vip_until"] - now
-        return f"👑 VIP চালু আছে - বাকি: {left//86400} দিন {(left%86400)//3600} ঘন্টা"
+        return f"👑 VIP চালু আছে - বাকি: {left//86400} দিন {(left%86400)//3600} ঘন্টা\n📅 মেয়াদ শেষ: {fmt_date(u['vip_until'])}"
     return "❌ VIP চালু নাই"
 
 def refer_text(username, uid):
     u = get_user(uid)
-    return f"🔗 আপনার রেফার লিংক:\nhttps://t.me/{username}?start=ref_{uid}\n\n👤 আপনার রেফার: {u['refs']} টা\n⭐ আপনার পয়েন্ট: {u['points']} পয়েন্ট\n\n{vip_text(u)}\n\n📌 নিয়ম:\n• ১ রেফার = ১ পয়েন্ট\n• ৭ পয়েন্ট হইলেই ৩ দিনের VIP অটো চালু হবে\n\nDeveloper by RH CEO RAFI"
+    return f"🔗 আপনার রেফার লিংক:\nhttps://t.me/{username}?start=ref_{uid}\n\n👤 আপনার রেফার: {u['refs']} টা\n⭐ আপনার পয়েন্ট: {u['points']} পয়েন্ট\n\n{vip_text(u)}\n\n📌 নিয়ম:\n• ১ রেফার = ১ পয়েন্ট\n• ৭ পয়েন্ট হইলেই ৪ দিনের VIP অটো চালু হবে\n\nDeveloper by RH CEO RAFI"
 
 def top_text():
     all_users = dict(db["users"])
@@ -116,6 +265,13 @@ def top_text():
         medal = "🥇" if i==1 else "🥈" if i==2 else "🥉" if i==3 else f"{i}."
         txt += f"{medal} {display_name(u_id, d)} - {d.get('refs',0)} রেফার | {d.get('points',0)} পয়েন্ট\n"
     return txt + "\n\n🔥 সবচেয়ে বেশি রেফার করলেই ১ নাম্বারে থাকবেন!"
+
+async def admin_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat.type != "private": return
+    if not is_admin(update.effective_user):
+        await update.message.reply_text("❌ এইটা শুধু Admin এর জন্য।"); return
+    refresh_db()
+    await update.message.reply_text(stats_text(), reply_markup=admin_menu())
 
 async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type != "private": return
@@ -148,8 +304,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             ru = get_user(ref_id); ru["refs"] += 1; ru["points"] += 1; db["refs"][ref_id] = ru["refs"]
             while ru["points"] >= 7:
                 ru["points"] -= 7; now = int(time.time())
-                ru["vip_until"] = ru["vip_until"] + 3*24*3600 if ru.get("vip_until",0) > now else now + 3*24*3600
-                try: await context.bot.send_message(ref_id, f"🎉 অভিনন্দন! ৭ রেফার সম্পূর্ণ\n👑 ৩ দিনের VIP চালু / বাড়ানো হইছে!\n{vip_text(ru)}\n⭐ বাকি পয়েন্ট: {ru['points']}", reply_markup=BOTTOM)
+                ru["vip_until"] = ru["vip_until"] + 4*24*3600 if ru.get("vip_until",0) > now else now + 4*24*3600
+                try: await context.bot.send_message(ref_id, f"🎉 অভিনন্দন! ৭ রেফার সম্পূর্ণ\n👑 ৪ দিনের VIP চালু / বাড়ানো হইছে!\n{vip_text(ru)}\n⭐ বাকি পয়েন্ট: {ru['points']}", reply_markup=BOTTOM)
                 except: pass
             if ru["points"] > 0:
                 try: await context.bot.send_message(ref_id, f"🎉 নতুন রেফার! +১ পয়েন্ট\n👤 মোট রেফার: {ru['refs']} টা\n⭐ মোট পয়েন্ট: {ru['points']} / ৭\n{vip_text(ru)}", reply_markup=BOTTOM)
@@ -159,10 +315,35 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("নিচে 🔗 রেফার / 🏆 টপ রেফার বাটন চলে আসছে।", reply_markup=BOTTOM)
     await update.message.reply_text("👋 স্বাগতম RH FiLE STORE এ! V4\n\nফাইল পাইতে প্রথমে নিচের সবগুলোতে জয়েন করুন, তারপর ✅ Verify করুন বাটনে চাপ দিন।\n\nDeveloper by RH CEO RAFI", reply_markup=main_menu())
 
-async def handle_bottom(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type != "private": return
+    text = (update.message.text or "").strip()
+    if is_admin(update.effective_user) and context.user_data.get("admin_wait"):
+        mode = context.user_data.pop("admin_wait")
+        refresh_db()
+        parts = text.split()
+        if mode == "give":
+            if len(parts) < 2 or not parts[1].isdigit():
+                await update.message.reply_text("❌ এইভাবে লিখেন:\n@username 7\n\nমানে ৭ দিনের VIP", reply_markup=admin_menu()); return
+            target_id, target = find_user(parts[0]); days = int(parts[1])
+            if not target:
+                await update.message.reply_text("❌ এই ইউজারকে পাওয়া যায় নাই।\nওই ইউজারকে আগে বটে /start দিতে বলেন, তারপর আবার চেষ্টা করেন।", reply_markup=admin_menu()); return
+            now = int(time.time())
+            target["vip_until"] = target["vip_until"] + days*24*3600 if target.get("vip_until",0) > now else now + days*24*3600
+            save_db()
+            await update.message.reply_text(f"✅ VIP চালু হইছে!\n\n👤 {display_name(target_id, target)}\n👑 {days} দিনের VIP দেওয়া হইছে\n{vip_status(target)}", reply_markup=admin_menu())
+            try: await context.bot.send_message(target_id, f"🎉 অভিনন্দন! Admin আপনাকে {days} দিনের VIP দিছে!\n{vip_text(target)}", reply_markup=BOTTOM)
+            except: pass
+            return
+        if mode == "remove":
+            target_id, target = find_user(parts[0])
+            if not target:
+                await update.message.reply_text("❌ এই ইউজারকে পাওয়া যায় নাই।", reply_markup=admin_menu()); return
+            target["vip_until"] = 0; save_db()
+            await update.message.reply_text(f"✅ VIP বন্ধ হইছে!\n\n👤 {display_name(target_id, target)}\n❌ এখন VIP নাই", reply_markup=admin_menu())
+            return
     refresh_db()
-    text = (update.message.text or "").strip(); uid = str(update.effective_user.id); u = get_user(uid)
+    uid = str(update.effective_user.id); u = get_user(uid)
     u["name"] = update.effective_user.first_name or ""; u["username"] = update.effective_user.username or ""
     try_restore(uid); save_db()
     if text == "🔗 রেফার":
@@ -179,6 +360,22 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     uid = str(q.from_user.id); u = get_user(uid)
     u["name"] = q.from_user.first_name or ""; u["username"] = q.from_user.username or ""
     try_restore(uid)
+    if q.data.startswith("admin_"):
+        if not is_admin(q.from_user):
+            await q.message.reply_text("❌ এইটা শুধু Admin এর জন্য।"); return
+        if q.data == "admin_stats":
+            await q.message.reply_text(stats_text(), reply_markup=admin_menu())
+        elif q.data == "admin_users":
+            await q.message.reply_text(users_text(), reply_markup=admin_menu())
+        elif q.data == "admin_vips":
+            await q.message.reply_text(vips_text(), reply_markup=admin_menu())
+        elif q.data == "admin_give":
+            context.user_data["admin_wait"] = "give"
+            await q.message.reply_text("➕ কাকে কত দিনের VIP দিবেন, এইভাবে লিখে পাঠান:\n\n@username 7\n\nমানে ওই ইউজারকে ৭ দিনের VIP\nইউজারের ID দিয়েও হবে: 123456789 7")
+        elif q.data == "admin_remove":
+            context.user_data["admin_wait"] = "remove"
+            await q.message.reply_text("➖ কার VIP বন্ধ করবেন, এইভাবে লিখে পাঠান:\n\n@username")
+        return
     if q.data == "verify":
         if not await check_all(update, context):
             await q.message.reply_text("❌ এখনো সব চ্যানেলে জয়েন করেন নাই।\nআবার ৩টা চ্যানেলে জয়েন করে Verify চাপুন।", reply_markup=main_menu()); return
@@ -197,7 +394,9 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             elif data["type"] == "audio": await q.message.reply_audio(data["file_id"], caption=data.get("caption",""))
             else: await q.message.reply_document(data["file_id"], caption=data.get("caption",""))
         except: await q.message.reply_text("ফাইল পাঠাতে সমস্যা হইছে।")
-        await q.message.reply_text("🎉 ফাইল পেয়ে গেছেন!\n\nDeveloper by RH CEO RAFI", reply_markup=BOTTOM)
+        try: username = (await context.bot.get_me()).username
+        except: username = "rh_file_store_bot"
+        await q.message.reply_text(f"🎉 ফাইল পেয়ে গেছেন!\n\n👇 নিচে আপনার রেফার লিংক দেওয়া আছে:\n🔗 https://t.me/{username}?start=ref_{uid}\n\n👆 এই লিংকটা বন্ধুদের পাঠান, রেফার করে VIP নিন!\n📌 ৭ রেফার = ৪ দিনের VIP অটো চালু হবে\n\nঅথবা নিচের 🔗 রেফার বাটনে চাপ দিলেও আপনার লিংক পাবেন।\n\nDeveloper by RH CEO RAFI", reply_markup=BOTTOM)
     elif q.data == "refer":
         save_db()
         try: username = (await context.bot.get_me()).username
@@ -209,7 +408,11 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
 print("BOT V4 STARTING", flush=True)
 app = Application.builder().token(BOT_TOKEN).build()
 app.add_handler(CommandHandler("start", start, filters.ChatType.PRIVATE))
+app.add_handler(CommandHandler("admin", admin_cmd, filters.ChatType.PRIVATE))
+app.add_handler(CommandHandler("ban", ban_cmd))
+app.add_handler(CommandHandler("unban", unban_cmd))
 app.add_handler(CallbackQueryHandler(button))
-app.add_handler(MessageHandler(filters.TEXT & filters.Regex("^(🔗 রেফার|🏆 টপ রেফার)$") & filters.ChatType.PRIVATE, handle_bottom))
+app.add_handler(MessageHandler(filters.ChatType.GROUPS & ~filters.COMMAND, group_moderation))
+app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND & filters.ChatType.PRIVATE, handle_text))
 app.add_handler(MessageHandler((filters.Document.ALL | filters.PHOTO | filters.VIDEO | filters.AUDIO) & filters.ChatType.PRIVATE, handle_file))
 app.run_polling(drop_pending_updates=True)
