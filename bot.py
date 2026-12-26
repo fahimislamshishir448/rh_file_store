@@ -1,66 +1,53 @@
-import os, json, asyncio, random, string, time, requests
+import os, random, string, time, requests
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton, Update
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, ContextTypes, filters
 
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 FACEBOOK_URL = os.getenv("FACEBOOK_URL", "https://www.facebook.com/profile.php?id=61597096690140")
-CH1 = os.getenv("CHANNEL_1", "@rhlikebot")
-CH2 = os.getenv("CHANNEL_2", "-1005916948342")
-CH3 = os.getenv("CHANNEL_3", "@rhregionhacker")
-CHANNELS = [CH1, CH2, CH3]
-
+CHANNELS = [os.getenv("CHANNEL_1", "@rhlikebot"), os.getenv("CHANNEL_2", "-1005916948342"), os.getenv("CHANNEL_3", "@rhregionhacker")]
 BIN_ID = "6b2c298220bef432c7420024"
 API_KEY = "$2a$10$9.bMPtTAbLy6HAnOZ7lqJuwify6WCy39bBnO4ONCShfD5JuTFIdba"
 HEADERS = {"X-Master-Key": API_KEY, "Content-Type": "application/json", "X-Bin-Versioning": "false"}
-
 DB_OK = False
-def load_db():
-    global DB_OK
-    for i in range(5):
-        try:
-            r = requests.get(f"https://api.jsonbin.io/v3/b/{BIN_ID}/latest", headers={"X-Master-Key": API_KEY, "X-Bin-Meta": "false"}, timeout=15)
-            print("LOAD", r.status_code, r.text[:200])
-            if r.status_code == 200:
-                data = r.json()
-                if "record" in data:
-                    data = data["record"]
-                if isinstance(data, dict) and "users" in data:
-                    DB_OK = True
-                    data.setdefault("refs", {})
-                    data.setdefault("files", {})
-                    return data
-        except Exception as e:
-            print("LOAD ERR", e)
-        time.sleep(2)
-    print("LOAD FAILED, SAVE OFF")
-    return {"users":{}, "refs":{}, "files":{}}
+db = {"users":{}, "refs":{}, "files":{}}
 
-def save_db(db):
-    if not DB_OK:
-        print("SAVE SKIPPED, DB NOT LOADED")
-        return False
+def refresh_db():
+    global DB_OK, db
     for i in range(3):
         try:
-            r = requests.put(f"https://api.jsonbin.io/v3/b/{BIN_ID}", headers=HEADERS, json=db, timeout=15)
-            print("SAVE", r.status_code, r.text[:200])
+            r = requests.get(f"https://api.jsonbin.io/v3/b/{BIN_ID}/latest", headers={"X-Master-Key": API_KEY, "X-Bin-Meta": "false"}, timeout=15)
+            print("LOAD V4", r.status_code, flush=True)
             if r.status_code == 200:
-                return True
-        except Exception as e:
-            print("SAVE ERR", e)
+                data = r.json()
+                if "record" in data: data = data["record"]
+                if isinstance(data, dict) and "users" in data:
+                    data.setdefault("refs", {}); data.setdefault("files", {})
+                    db = data; DB_OK = True; return True
+        except Exception as e: print("LOAD ERR", e, flush=True)
         time.sleep(1)
     return False
 
-db = load_db()
+def save_db():
+    if not DB_OK: return False
+    for i in range(3):
+        try:
+            r = requests.put(f"https://api.jsonbin.io/v3/b/{BIN_ID}", headers=HEADERS, json=db, timeout=15)
+            print("SAVE", r.status_code, flush=True)
+            if r.status_code == 200: return True
+        except Exception as e: print("SAVE ERR", e, flush=True)
+        time.sleep(1)
+    return False
 
+refresh_db()
 RESTORE = {"rhceorafi": (11, 4), "rhzonepusher": (0, 0), "maraj1122": (0, 0), "itsrakib975": (0, 0)}
 RESTORE_BY_NAME = {"Md": (2, 2)}
 
 def get_user(uid):
     if uid not in db["users"]:
-        db["users"][uid] = {"points":0, "refs":0, "vip_until":0, "name":"", "username":"", "restored": False, "pending_file": None}
+        db["users"][uid] = {"points":0, "refs":0, "vip_until":0, "name":"", "username":"", "restored":False, "pending_file":None}
     u = db["users"][uid]
-    u.setdefault("points", u.get("refs",0)); u.setdefault("refs",0); u.setdefault("vip_until",0)
-    u.setdefault("name",""); u.setdefault("username",""); u.setdefault("restored",False); u.setdefault("pending_file",None)
+    for k, v in [("points",0),("refs",0),("vip_until",0),("name",""),("username",""),("restored",False),("pending_file",None)]:
+        u.setdefault(k, v)
     return u
 
 def try_restore(uid):
@@ -68,14 +55,13 @@ def try_restore(uid):
     if u.get("restored"): return
     username = (u.get("username") or "").lower(); name = u.get("name") or ""
     if username in RESTORE:
-        refs, points = RESTORE[username]
-        u["refs"], u["points"] = refs, points
+        u["refs"], u["points"] = RESTORE[username]
         if username == "rhceorafi" and u.get("vip_until",0) < int(time.time()):
             u["vip_until"] = int(time.time()) + 3*24*3600
-        u["restored"] = True; db["refs"][uid] = u["refs"]; save_db(db); return
-    if name in RESTORE_BY_NAME:
+        u["restored"] = True; db["refs"][uid] = u["refs"]
+    elif name in RESTORE_BY_NAME:
         u["refs"], u["points"] = RESTORE_BY_NAME[name]
-        u["restored"] = True; db["refs"][uid] = u["refs"]; save_db(db)
+        u["restored"] = True; db["refs"][uid] = u["refs"]
 
 def display_name(uid, d):
     name = d.get("name","") or ""; username = d.get("username","") or ""
@@ -115,7 +101,7 @@ def vip_text(u):
 
 def refer_text(username, uid):
     u = get_user(uid)
-    return f"🔗 আপনার রেফার লিংক:\nhttps://t.me/{username}?start=ref_{uid}\n\n👤 আপনার রেফার: {u['refs']} টা\n⭐ আপনার পয়েন্ট: {u['points']} পয়েন্ট\n\n{vip_text(u)}\n\n📌 নিয়ম:\n• ১ রেফার = ১ পয়েন্ট\n• ৭ পয়েন্ট হইলেই ৩ দিনের VIP (অটো লাইক) অটো চালু হবে\n• ১৪ রেফার = ৬ দিন VIP\n\nDeveloper by RH CEO RAFI"
+    return f"🔗 আপনার রেফার লিংক:\nhttps://t.me/{username}?start=ref_{uid}\n\n👤 আপনার রেফার: {u['refs']} টা\n⭐ আপনার পয়েন্ট: {u['points']} পয়েন্ট\n\n{vip_text(u)}\n\n📌 নিয়ম:\n• ১ রেফার = ১ পয়েন্ট\n• ৭ পয়েন্ট হইলেই ৩ দিনের VIP অটো চালু হবে\n\nDeveloper by RH CEO RAFI"
 
 def top_text():
     all_users = dict(db["users"])
@@ -133,6 +119,7 @@ def top_text():
 
 async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type != "private": return
+    refresh_db()
     msg = update.message; file_id = None; file_type = "file"
     if msg.document: file_id, file_type = msg.document.file_id, "document"
     elif msg.photo: file_id, file_type = msg.photo[-1].file_id, "photo"
@@ -141,18 +128,19 @@ async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not file_id: return
     code = gen_code()
     db["files"][code] = {"file_id": file_id, "type": file_type, "caption": msg.caption or ""}
-    ok = save_db(db)
+    ok = save_db()
     try: username = (await context.bot.get_me()).username
     except: username = "rh_file_store_bot"
-    link = f"https://t.me/{username}?start=file_{code}"
-    await msg.reply_text(f"✅ ফাইল সেভ হইছে! {'(অনলাইনে সেভ হইছে)' if ok else '(⚠️ অনলাইনে সেভ হয় নাই, আবার পাঠান)'}\n\n🔗 আপনার লিংক:\n{link}\n\nDeveloper by RH CEO RAFI", reply_markup=BOTTOM)
+    await msg.reply_text(f"✅ ফাইল সেভ হইছে! {'(অনলাইনে সেভ হইছে)' if ok else '(⚠️ অনলাইনে সেভ হয় নাই)'}\n\n🔗 আপনার লিংক:\nhttps://t.me/{username}?start=file_{code}\n\nDeveloper by RH CEO RAFI", reply_markup=BOTTOM)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type != "private": return
+    refresh_db()
     uid = str(update.effective_user.id); u = get_user(uid)
     u["name"] = update.effective_user.first_name or ""; u["username"] = update.effective_user.username or ""
     try_restore(uid)
     arg = context.args[0] if context.args else ""
+    print("START V4", uid, arg, flush=True)
     if arg.startswith("ref_"):
         ref_id = arg.replace("ref_", "")
         if ref_id != uid and not u.get("counted"):
@@ -166,19 +154,17 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             if ru["points"] > 0:
                 try: await context.bot.send_message(ref_id, f"🎉 নতুন রেফার! +১ পয়েন্ট\n👤 মোট রেফার: {ru['refs']} টা\n⭐ মোট পয়েন্ট: {ru['points']} / ৭\n{vip_text(ru)}", reply_markup=BOTTOM)
                 except: pass
-    if arg.startswith("file_"):
-        u["pending_file"] = arg.replace("file_", "")
-    elif not arg:
-        u["pending_file"] = None
-    save_db(db)
+    u["pending_file"] = arg.replace("file_", "") if arg.startswith("file_") else None
+    save_db()
     await update.message.reply_text("নিচে 🔗 রেফার / 🏆 টপ রেফার বাটন চলে আসছে।", reply_markup=BOTTOM)
-    await update.message.reply_text("👋 স্বাগতম RH FiLE STORE এ!\n\nফাইল পাইতে প্রথমে নিচের সবগুলোতে জয়েন করুন, তারপর ✅ Verify করুন বাটনে চাপ দিন।\n\nDeveloper by RH CEO RAFI", reply_markup=main_menu())
+    await update.message.reply_text("👋 স্বাগতম RH FiLE STORE এ! V4\n\nফাইল পাইতে প্রথমে নিচের সবগুলোতে জয়েন করুন, তারপর ✅ Verify করুন বাটনে চাপ দিন।\n\nDeveloper by RH CEO RAFI", reply_markup=main_menu())
 
 async def handle_bottom(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type != "private": return
+    refresh_db()
     text = (update.message.text or "").strip(); uid = str(update.effective_user.id); u = get_user(uid)
     u["name"] = update.effective_user.first_name or ""; u["username"] = update.effective_user.username or ""
-    try_restore(uid); save_db(db)
+    try_restore(uid); save_db()
     if text == "🔗 রেফার":
         try: username = (await context.bot.get_me()).username
         except: username = "rh_file_store_bot"
@@ -189,44 +175,41 @@ async def handle_bottom(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type != "private": return
     q = update.callback_query; await q.answer()
+    refresh_db()
     uid = str(q.from_user.id); u = get_user(uid)
     u["name"] = q.from_user.first_name or ""; u["username"] = q.from_user.username or ""
     try_restore(uid)
     if q.data == "verify":
-        if await check_all(update, context):
-            try: await q.message.delete()
-            except: pass
-            code = u.get("pending_file")
-            if not code:
-                await q.message.reply_text("✅ ভেরিফাই সফল!\nএখন ফাইলের লিংকে চাপ দিন।", reply_markup=BOTTOM); save_db(db); return
-            data = db["files"].get(code)
-            if not data:
-                u["pending_file"] = None; save_db(db)
-                await q.message.reply_text("❌ এই ফাইলটা পাওয়া যায় নাই।\nলিংকটা পুরানো হইলে নতুন লিংক নিন।", reply_markup=BOTTOM); return
-            msg = await q.message.reply_text("✅ ভেরিফাই সফল! ফাইল পাঠাচ্ছি...")
-            try:
-                if data["type"] == "photo": await q.message.reply_photo(data["file_id"], caption=data.get("caption",""))
-                elif data["type"] == "video": await q.message.reply_video(data["file_id"], caption=data.get("caption",""))
-                elif data["type"] == "audio": await q.message.reply_audio(data["file_id"], caption=data.get("caption",""))
-                else: await q.message.reply_document(data["file_id"], caption=data.get("caption",""))
-            except: await q.message.reply_text("ফাইল পাঠাতে সমস্যা হইছে।")
-            u["pending_file"] = None; save_db(db)
-            try: await msg.delete()
-            except: pass
-            await q.message.reply_text("🎉 ফাইল পেয়ে গেছেন!\n\nনিচের বাটন দিয়ে রেফার করে VIP নিন।\n\nDeveloper by RH CEO RAFI", reply_markup=BOTTOM)
-        else:
-            await q.message.reply_text("❌ এখনো সব চ্যানেলে জয়েন করেন নাই।\nআবার ৩টা চ্যানেলে জয়েন করে Verify চাপুন।", reply_markup=main_menu())
+        if not await check_all(update, context):
+            await q.message.reply_text("❌ এখনো সব চ্যানেলে জয়েন করেন নাই।\nআবার ৩টা চ্যানেলে জয়েন করে Verify চাপুন।", reply_markup=main_menu()); return
+        refresh_db(); u = get_user(uid); code = u.get("pending_file")
+        try: await q.message.delete()
+        except: pass
+        if not code:
+            await q.message.reply_text("✅ ভেরিফাই সফল! V4\nএখন ফাইলের লিংকে চাপ দিন।", reply_markup=BOTTOM); return
+        data = db["files"].get(code)
+        u["pending_file"] = None; save_db()
+        if not data:
+            await q.message.reply_text("❌ এই ফাইলটা পাওয়া যায় নাই।\nলিংকটা পুরানো হইলে নতুন লিংক নিন।", reply_markup=BOTTOM); return
+        try:
+            if data["type"] == "photo": await q.message.reply_photo(data["file_id"], caption=data.get("caption",""))
+            elif data["type"] == "video": await q.message.reply_video(data["file_id"], caption=data.get("caption",""))
+            elif data["type"] == "audio": await q.message.reply_audio(data["file_id"], caption=data.get("caption",""))
+            else: await q.message.reply_document(data["file_id"], caption=data.get("caption",""))
+        except: await q.message.reply_text("ফাইল পাঠাতে সমস্যা হইছে।")
+        await q.message.reply_text("🎉 ফাইল পেয়ে গেছেন!\n\nDeveloper by RH CEO RAFI", reply_markup=BOTTOM)
     elif q.data == "refer":
-        save_db(db)
+        save_db()
         try: username = (await context.bot.get_me()).username
         except: username = "rh_file_store_bot"
         await q.message.reply_text(refer_text(username, uid), reply_markup=BOTTOM)
     elif q.data == "top":
-        save_db(db); await q.message.reply_text(top_text(), reply_markup=BOTTOM)
+        save_db(); await q.message.reply_text(top_text(), reply_markup=BOTTOM)
 
+print("BOT V4 STARTING", flush=True)
 app = Application.builder().token(BOT_TOKEN).build()
 app.add_handler(CommandHandler("start", start, filters.ChatType.PRIVATE))
 app.add_handler(CallbackQueryHandler(button))
 app.add_handler(MessageHandler(filters.TEXT & filters.Regex("^(🔗 রেফার|🏆 টপ রেফার)$") & filters.ChatType.PRIVATE, handle_bottom))
 app.add_handler(MessageHandler((filters.Document.ALL | filters.PHOTO | filters.VIDEO | filters.AUDIO) & filters.ChatType.PRIVATE, handle_file))
-app.run_polling()
+app.run_polling(drop_pending_updates=True)
