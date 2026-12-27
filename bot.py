@@ -1,3 +1,4 @@
+python
 import os, random, string, time, requests, re
 from datetime import datetime, timezone, timedelta
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton, ChatPermissions, Update
@@ -12,43 +13,55 @@ BIN_ID = "6b2c298220bef432c7420024"
 API_KEY = "$2a$10$9.bMPtTAbLy6HAnOZ7lqJuwify6WCy39bBnO4ONCShfD5JuTFIdba"
 HEADERS = {"X-Master-Key": API_KEY, "Content-Type": "application/json", "X-Bin-Versioning": "false"}
 DB_OK = False
-db = {"users":{}, "refs":{}, "files":{}, "setup_videos":{}, "passwords":{}}
+LAST_REFRESH = 0
+db = {"users":{}, "refs":{}, "files":{}, "setup_videos":{}, "passwords":{}, "_v":0}
 PENDING = {}
 
-def refresh_db():
-    global DB_OK, db
+def refresh_db(force=False):
+    global DB_OK, db, LAST_REFRESH
+    if DB_OK and not force and time.time() - LAST_REFRESH < 20:
+        return True
     for i in range(3):
         try:
-            r = requests.get(f"https://api.jsonbin.io/v3/b/{BIN_ID}/latest", headers={"X-Master-Key": API_KEY, "X-Bin-Meta": "false"}, timeout=15)
-            print("LOAD V4", r.status_code, flush=True)
+            r = requests.get(f"https://api.jsonbin.io/v3/b/{BIN_ID}/latest", headers={"X-Master-Key": API_KEY, "X-Bin-Meta": "false", "Cache-Control": "no-cache"}, params={"v": int(time.time())}, timeout=15)
+            print("LOAD V5", r.status_code, flush=True)
             if r.status_code == 200:
                 data = r.json()
                 if "record" in data: data = data["record"]
                 if isinstance(data, dict) and "users" in data:
                     data.setdefault("refs", {}); data.setdefault("files", {})
-                    data.setdefault("setup_videos", {}); data.setdefault("passwords", {})
+                    data.setdefault("setup_videos", {}); data.setdefault("passwords", {}); data.setdefault("_v", 0)
                     if not isinstance(data["setup_videos"], dict): data["setup_videos"] = {}
                     if "file_id" in data["setup_videos"]:
                         data["setup_videos"] = {}
                     if not isinstance(data["passwords"], dict): data["passwords"] = {}
-                    db = data; DB_OK = True; return True
+                    if data.get("_v", 0) < db.get("_v", 0):
+                        print("OLD DB IGNORED", data.get("_v"), db.get("_v"), flush=True)
+                        DB_OK = True; LAST_REFRESH = time.time(); return True
+                    db = data; DB_OK = True; LAST_REFRESH = time.time(); return True
         except Exception as e: print("LOAD ERR", e, flush=True)
         time.sleep(1)
+    if db.get("users"):
+        DB_OK = True
+        return True
     DB_OK = False
     return False
 
 def save_db():
+    global LAST_REFRESH
     if not DB_OK: return False
+    db["_v"] = db.get("_v", 0) + 1
     for i in range(3):
         try:
             r = requests.put(f"https://api.jsonbin.io/v3/b/{BIN_ID}", headers=HEADERS, json=db, timeout=15)
-            print("SAVE", r.status_code, flush=True)
-            if r.status_code == 200: return True
+            print("SAVE", r.status_code, db["_v"], flush=True)
+            if r.status_code == 200:
+                LAST_REFRESH = time.time(); return True
         except Exception as e: print("SAVE ERR", e, flush=True)
         time.sleep(1)
     return False
 
-refresh_db()
+refresh_db(force=True)
 RESTORE = {"rhceorafi": (11, 4), "rhzonepusher": (0, 0), "maraj1122": (0, 0), "itsrakib975": (0, 0)}
 RESTORE_BY_NAME = {"Md": (2, 2)}
 
@@ -499,7 +512,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     u["name"] = update.effective_user.first_name or ""; u["username"] = update.effective_user.username or ""
     try_restore(uid)
     arg = context.args[0] if context.args else ""
-    print("START V4", uid, arg, flush=True)
+    print("START V5", uid, arg, flush=True)
     if arg.startswith("ref_"):
         ref_id = arg.replace("ref_", "")
         if ref_id != uid and not u.get("counted"):
@@ -519,7 +532,7 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         name = f"@{update.effective_user.username}" if update.effective_user.username else update.effective_user.first_name
         await update.message.reply_text(f"👋 ওয়েলকাম {name} ❤️\n\n🎉 ᎡНܔ CEO᚛RAFI এর RH FiLE STORE বটে স্বাগতম!", reply_markup=BOTTOM)
     await update.message.reply_text("নিচে 🔗 রেফার / 🏆 টপ রেফার বাটন চলে আসছে।", reply_markup=BOTTOM)
-    await update.message.reply_text("👋 স্বাগতম RH FiLE STORE এ! V4\n\nফাইল পাইতে প্রথমে নিচের সবগুলোতে জয়েন করুন, তারপর ✅ Verify করুন বাটনে চাপ দিন।\n\nDeveloper by RH CEO RAFI", reply_markup=main_menu())
+    await update.message.reply_text("👋 স্বাগতম RH FiLE STORE এ! V5\n\nফাইল পাইতে প্রথমে নিচের সবগুলোতে জয়েন করুন, তারপর ✅ Verify করুন বাটনে চাপ দিন।\n\nDeveloper by RH CEO RAFI", reply_markup=main_menu())
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type != "private": return
@@ -605,7 +618,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try: await q.message.delete()
         except: pass
         if not code:
-            await q.message.reply_text("✅ ভেরিফাই সফল! V4\nএখন ফাইলের লিংকে চাপ দিন।", reply_markup=BOTTOM); return
+            await q.message.reply_text("✅ ভেরিফাই সফল! V5\nএখন ফাইলের লিংকে চাপ দিন।", reply_markup=BOTTOM); return
         data = db["files"].get(code)
         u["pending_file"] = None; save_db()
         if not data:
@@ -627,7 +640,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif q.data == "top":
         save_db(); await q.message.reply_text(top_text(), reply_markup=BOTTOM)
 
-print("BOT V4 STARTING", flush=True)
+print("BOT V5 STARTING", flush=True)
 app = Application.builder().token(BOT_TOKEN).build()
 app.add_handler(CommandHandler("start", start, filters.ChatType.PRIVATE))
 app.add_handler(CommandHandler("admin", admin_cmd, filters.ChatType.PRIVATE))
