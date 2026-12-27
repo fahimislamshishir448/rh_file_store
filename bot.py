@@ -26,8 +26,12 @@ def refresh_db():
                 if isinstance(data, dict) and "users" in data:
                     data.setdefault("refs", {}); data.setdefault("files", {})
                     data.setdefault("setup_videos", {}); data.setdefault("passwords", {})
+                    if not isinstance(data["setup_videos"], dict): data["setup_videos"] = {}
+                    if "file_id" in data["setup_videos"]:
+                        data["setup_videos"] = {"guild": data["setup_videos"]}
                     if data.get("setup_video") and not data["setup_videos"]:
-                        data["setup_videos"]["default"] = data["setup_video"]
+                        data["setup_videos"]["guild"] = data["setup_video"]
+                    if not isinstance(data["passwords"], dict): data["passwords"] = {}
                     db = data; DB_OK = True; return True
         except Exception as e: print("LOAD ERR", e, flush=True)
         time.sleep(1)
@@ -459,7 +463,8 @@ async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
     caption = (msg.caption or "").strip().lower()
     if is_admin(update.effective_user) and any(x in caption for x in ["setup", "সেটাপ", "সেটআপ"]):
         kind = detect_kind(caption) or "default"
-        if "setup_videos" not in db: db["setup_videos"] = {}
+        if "setup_videos" not in db or not isinstance(db["setup_videos"], dict) or "file_id" in db["setup_videos"]:
+            db["setup_videos"] = {}
         db["setup_videos"] = {"file_id": file_id, "type": file_type}
         ok = save_db()
         await msg.reply_text(f"✅ {KIND_NAME.get(kind, kind)} এর সেটাপ ভিডিও সেভ হইছে! {'(অনলাইনে সেভ হইছে)' if ok else '(⚠️ অনলাইনে সেভ হয় নাই)'}\n\nএখন গ্রুপে কেউ {KIND_NAME.get(kind, kind)} এর ভিডিও চাইলেই বট এইটা দিয়ে দিবে 🎬", reply_markup=BOTTOM)
