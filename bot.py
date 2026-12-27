@@ -459,7 +459,8 @@ async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
     caption = (msg.caption or "").strip().lower()
     if is_admin(update.effective_user) and any(x in caption for x in ["setup", "সেটাপ", "সেটআপ"]):
         kind = detect_kind(caption) or "default"
-        db.setdefault("setup_videos", {}) = {"file_id": file_id, "type": file_type}
+        if "setup_videos" not in db: db["setup_videos"] = {}
+        db["setup_videos"] = {"file_id": file_id, "type": file_type}
         ok = save_db()
         await msg.reply_text(f"✅ {KIND_NAME.get(kind, kind)} এর সেটাপ ভিডিও সেভ হইছে! {'(অনলাইনে সেভ হইছে)' if ok else '(⚠️ অনলাইনে সেভ হয় নাই)'}\n\nএখন গ্রুপে কেউ {KIND_NAME.get(kind, kind)} এর ভিডিও চাইলেই বট এইটা দিয়ে দিবে 🎬", reply_markup=BOTTOM)
         return
@@ -510,7 +511,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             refresh_db()
             name = m.group(1).strip()
             kind = detect_kind(name) or name.lower()
-            db.setdefault("passwords", {}) = m.group(2).strip()
+            if "passwords" not in db: db["passwords"] = {}
+            db["passwords"] = m.group(2).strip()
             ok = save_db()
             await update.message.reply_text(f"✅ {KIND_NAME.get(kind, name)} এর পাসওয়ার্ড / key সেভ হইছে! {'(অনলাইনে সেভ হইছে)' if ok else '(⚠️ অনলাইনে সেভ হয় নাই)'}\n\nএখন গ্রুপে কেউ {KIND_NAME.get(kind, name)} এর পাসওয়ার্ড চাইলেই বট দিয়ে দিবে 🔑", reply_markup=BOTTOM)
             return
