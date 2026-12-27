@@ -12,7 +12,7 @@ BIN_ID = "6b2c298220bef432c7420024"
 API_KEY = "$2a$10$9.bMPtTAbLy6HAnOZ7lqJuwify6WCy39bBnO4ONCShfD5JuTFIdba"
 HEADERS = {"X-Master-Key": API_KEY, "Content-Type": "application/json", "X-Bin-Versioning": "false"}
 DB_OK = False
-db = {"users":{}, "refs":{}, "files":{}}
+db = {"users":{}, "refs":{}, "files":{}, "setup_videos":{}, "passwords":{}}
 
 def refresh_db():
     global DB_OK, db
@@ -25,6 +25,9 @@ def refresh_db():
                 if "record" in data: data = data["record"]
                 if isinstance(data, dict) and "users" in data:
                     data.setdefault("refs", {}); data.setdefault("files", {})
+                    data.setdefault("setup_videos", {}); data.setdefault("passwords", {})
+                    if data.get("setup_video") and not data["setup_videos"]:
+                        data["setup_videos"]["default"] = data["setup_video"]
                     db = data; DB_OK = True; return True
         except Exception as e: print("LOAD ERR", e, flush=True)
         time.sleep(1)
@@ -172,6 +175,118 @@ def is_inbox_call(text):
             return True
     return bool(re.search(r"\bi[^a-z0-9]*b\b", text))
 
+ALIASES = {"guild": ["guild", "গিল্ড", "gild"], "like": ["like", "লাইক", "laik"]}
+
+def detect_kind(text):
+    text = text.lower()
+    for kind, words in ALIASES.items():
+        if any(w in text for w in words):
+            return kind
+    return None
+
+def is_setup_ask(text):
+    text = text.lower()
+    if any(x in text for x in ["সেটাপ", "সেটআপ", "setup", "set up"]):
+        return True
+    topic = any(x in text for x in ["ফাইল", "ভিডিও", "বট", "গ্লোরি", "গিল্ড", "লাইক", "file", "video", "bot", "glory", "guild", "like"])
+    ask = any(x in text for x in ["কই", "কোথায়", "কোথায়", "কিভাবে", "কীভাবে", "কেমনে", "নিবো", "নেবো", "পাবো", "দাও", "দেন", "চাই", "koi", "kivabe", "kemne", "nibo", "pabo", "chai"])
+    return topic and ask
+
+def is_password_ask(text):
+    text = text.lower()
+    return any(x in text for x in ["পাসওয়ার্ড", "পাসওয়ার্ড", "password", "passward", "পাস ক", "key", "কি কই", "কি দাও", "কি লাগবে"])
+
+SETUP_CAPTION = "🎬 এই নিন {name} এর সেটাপ ভিডিওটা ❤️\n\n👀 ভালোভাবে পুরা ভিডিওটা মন দিয়ে দেখে নিন, তাড়াহুড়া কইরেন না।\n📌 ভিডিওতে যেইভাবে দেখানো হইছে, ঠিক ওইভাবেই একটা একটা করে করেন, তাহলেই হয়ে যাবে ইনশাআল্লাহ।\n\n❓ তারপরও কোথাও আটকায় গেলে গ্রুপে জিজ্ঞেস করেন, Admin সাহায্য করবে।\n\nDeveloper by RH CEO RAFI"
+KIND_NAME = {"guild": "গিল্ড বট", "like": "লাইক বট", "default": "সেটাপ"}
+
+async def send_setup_video(update, context, text):
+    refresh_db()
+    videos = db.get("setup_videos", {})
+    kind = detect_kind(text)
+    if not kind and len(videos) == 1:
+        kind = list(videos.keys())[0]
+    if not kind:
+        names = ", ".join(KIND_NAME.get(k, k) for k in videos.keys()) or "গিল্ড বট, লাইক বট"
+        try: await update.message.reply_text(f"🎬 কোন বটের সেটাপ ভিডিও লাগবে ভাই?\n\nআমার কাছে আছে: {names}\n\nএইভাবে লিখেন:\n• গিল্ড বটের সেটাপ ভিডিও দাও\n• লাইক বটের ভিডিও কই")
+        except: pass
+        return
+    data = videos.get(kind)
+    if not data:
+        try: await update.message.reply_text(f"🎬 {KIND_NAME.get(kind, kind)} এর সেটাপ ভিডিওটা এখনো বটে দেওয়া হয় নাই।\nAdmin কে বলেন বটের ইনবক্সে setup {kind} ক্যাপশন দিয়ে ভিডিওটা পাঠাতে।")
+        except: pass
+        return
+    caption = SETUP_CAPTION.format(name=KIND_NAME.get(kind, kind))
+    try:
+        if data.get("type") == "document":
+            await update.message.reply_document(data["file_id"], caption=caption)
+        else:
+            await update.message.reply_video(data["file_id"], caption=caption)
+    except:
+        try: await update.message.reply_text(caption)
+        except: pass
+
+async def send_password(update, context, text):
+    refresh_db()
+    passwords = db.get("passwords", {})
+    text_low = text.lower()
+    found = None
+    kind = detect_kind(text)
+    if kind and kind in passwords:
+        found = kind
+    if not found:
+        for name in passwords.keys():
+            if name.lower() in text_low:
+                found = name; break
+    if not found and len(passwords) == 1:
+        found = list(passwords.keys())[0]
+    if not found:
+        if passwords:
+            names = "\n".join(f"• {KIND_NAME.get(k, k)}" for k in passwords.keys())
+            msg = f"🔑 কোন ফাইলের পাসওয়ার্ড / key লাগবে ভাই?\n\nযেইগুলার পাসওয়ার্ড আমার কাছে আছে:\n{names}\n\nফাইলের নামসহ লিখেন, যেমন: গিল্ড বটের পাসওয়ার্ড কই"
+        else:
+            msg = "🔑 এখনো কোনো পাসওয়ার্ড / key বটে সেট করা হয় নাই।\nAdmin কে বলেন বটের ইনবক্সে এইভাবে সেট করতে:\npassword guild: পাসওয়ার্ড"
+        try: await update.message.reply_text(msg)
+        except: pass
+        return
+    try:
+        await update.message.reply_text(f"🔑 এই নিন {KIND_NAME.get(found, found)} এর পাসওয়ার্ড / key ❤️\n\n👉 `{passwords[found]}`\n\n📌 উপরেরটায় চাপ দিলেই কপি হয়ে যাবে।\nভালোভাবে বসায় নিন, ভুল কইরেন না।\n\nDeveloper by RH CEO RAFI", parse_mode="Markdown")
+    except:
+        try: await update.message.reply_text(f"🔑 {KIND_NAME.get(found, found)} এর পাসওয়ার্ড / key: {passwords[found]}")
+        except: pass
+
+GALI_LIST = [
+    "তুই একটা আস্ত গাধা, মাথায় গোবর ছাড়া কিচ্ছু নাই 😂",
+    "তোর বুদ্ধি দেখে কাকও হাসে, কা কা করে 😂",
+    "তুই হইলি গ্রুপের সবচেয়ে বড় আবাল, সার্টিফিকেট দেওয়া উচিত তোরে 😂",
+    "তোর মাথা কি হাঁটুতে নাকি, কিছুই বুঝিস না কেন 😂",
+    "তুই একটা পাগল ছাগল, ঘাস খা গিয়া যা 😂",
+    "তোরে দেখলে মন চায় ওয়াইফাই বন্ধ করে দেই, এত বিরক্তিকর তুই 😂",
+    "তুই হইলি সেই লোক, যারে দেখলে বটও অফলাইন হয়ে যাইতে চায় 😂",
+    "তোর বুদ্ধি এত কম, ক্যালকুলেটরও তোরে দেখে এরর দেয় 😂",
+    "চুপ থাক তুই, তুই কথা কইলেই গ্রুপের মান সম্মান শেষ 😂",
+    "তুই একটা জোকার, সার্কাসে চাকরি নে গিয়া, ভালো ইনকাম হবে 😂",
+]
+
+async def gali_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    if update.effective_chat.type not in ["group", "supergroup"]: return
+    if not is_admin(update.effective_user): return
+    refresh_db()
+    args = list(context.args or [])
+    if not args and update.message.text:
+        args = update.message.text.split()[1:]
+    target_name = None
+    if update.message.reply_to_message and update.message.reply_to_message.from_user:
+        tu = update.message.reply_to_message.from_user
+        target_name = f"@{tu.username}" if tu.username else tu.first_name
+    elif args:
+        target_name = args[0] if args[0].startswith("@") else "@" + args[0]
+    if not target_name:
+        await update.message.reply_text("😂 কাকে গালি দিবো ভাই?\nকারো মেসেজে রিপ্লাই দিয়ে /gali লিখেন, অথবা /gali @username লিখেন।")
+        return
+    try: await update.message.delete()
+    except: pass
+    await context.bot.send_message(update.effective_chat.id, f"🤬 {target_name}\n{random.choice(GALI_LIST)}")
+
 async def welcome_new(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.message
     if not msg or not msg.new_chat_members: return
@@ -196,6 +311,12 @@ async def group_moderation(update: Update, context: ContextTypes.DEFAULT_TYPE):
         u = get_user(str(user.id))
         u["name"] = user.first_name or ""; u["username"] = user.username or ""
         save_db()
+    text = (msg.text or msg.caption or "").lower()
+    if text and not has_link(msg):
+        if is_password_ask(text):
+            await send_password(update, context, text); return
+        if is_setup_ask(text):
+            await send_setup_video(update, context, text); return
     if await is_group_admin(update, context): return
     name = f"@{user.username}" if user and user.username else (user.first_name if user else "ভাই")
     if msg.voice or msg.video_note:
@@ -204,7 +325,6 @@ async def group_moderation(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try: await context.bot.send_message(update.effective_chat.id, f"🚫 {name}\nভয়েসে প্রচার করিস কেন,,??\nগ্রুপ কি তোর বাপের,,,,?? 😂")
         except: pass
         return
-    text = (msg.text or msg.caption or "").lower()
     if has_link(msg) or is_forward(msg):
         try: await msg.delete()
         except: pass
@@ -336,6 +456,13 @@ async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
     elif msg.video: file_id, file_type = msg.video.file_id, "video"
     elif msg.audio: file_id, file_type = msg.audio.file_id, "audio"
     if not file_id: return
+    caption = (msg.caption or "").strip().lower()
+    if is_admin(update.effective_user) and any(x in caption for x in ["setup", "সেটাপ", "সেটআপ"]):
+        kind = detect_kind(caption) or "default"
+        db.setdefault("setup_videos", {}) = {"file_id": file_id, "type": file_type}
+        ok = save_db()
+        await msg.reply_text(f"✅ {KIND_NAME.get(kind, kind)} এর সেটাপ ভিডিও সেভ হইছে! {'(অনলাইনে সেভ হইছে)' if ok else '(⚠️ অনলাইনে সেভ হয় নাই)'}\n\nএখন গ্রুপে কেউ {KIND_NAME.get(kind, kind)} এর ভিডিও চাইলেই বট এইটা দিয়ে দিবে 🎬", reply_markup=BOTTOM)
+        return
     code = gen_code()
     db["files"][code] = {"file_id": file_id, "type": file_type, "caption": msg.caption or ""}
     ok = save_db()
@@ -377,6 +504,16 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type != "private": return
     text = (update.message.text or "").strip()
+    if is_admin(update.effective_user):
+        m = re.match(r"^(?:password|key|পাসওয়ার্ড|পাসওয়ার্ড)\s+(.+?)\s*[:：]\s*(.+)$", text, re.IGNORECASE)
+        if m:
+            refresh_db()
+            name = m.group(1).strip()
+            kind = detect_kind(name) or name.lower()
+            db.setdefault("passwords", {}) = m.group(2).strip()
+            ok = save_db()
+            await update.message.reply_text(f"✅ {KIND_NAME.get(kind, name)} এর পাসওয়ার্ড / key সেভ হইছে! {'(অনলাইনে সেভ হইছে)' if ok else '(⚠️ অনলাইনে সেভ হয় নাই)'}\n\nএখন গ্রুপে কেউ {KIND_NAME.get(kind, name)} এর পাসওয়ার্ড চাইলেই বট দিয়ে দিবে 🔑", reply_markup=BOTTOM)
+            return
     if is_admin(update.effective_user) and context.user_data.get("admin_wait"):
         mode = context.user_data.pop("admin_wait")
         refresh_db()
@@ -401,6 +538,10 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             target["vip_until"] = 0; save_db()
             await update.message.reply_text(f"✅ VIP বন্ধ হইছে!\n\n👤 {display_name(target_id, target)}\n❌ এখন VIP নাই", reply_markup=admin_menu())
             return
+    if is_password_ask(text):
+        await send_password(update, context, text); return
+    if is_setup_ask(text):
+        await send_setup_video(update, context, text); return
     refresh_db()
     uid = str(update.effective_user.id); u = get_user(uid)
     u["name"] = update.effective_user.first_name or ""; u["username"] = update.effective_user.username or ""
@@ -471,6 +612,8 @@ app.add_handler(CommandHandler("admin", admin_cmd, filters.ChatType.PRIVATE))
 app.add_handler(CommandHandler("ban", ban_cmd))
 app.add_handler(CommandHandler("unban", unban_cmd))
 app.add_handler(CommandHandler("mute", mute_cmd))
+app.add_handler(CommandHandler("gali", gali_cmd))
+app.add_handler(MessageHandler(filters.Regex(r"^/গালি"), gali_cmd))
 app.add_handler(CallbackQueryHandler(button))
 app.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, welcome_new))
 app.add_handler(MessageHandler(filters.ChatType.GROUPS & ~filters.COMMAND, group_moderation))
