@@ -17,7 +17,7 @@ db = {"users":{}, "refs":{}, "files":{}, "setup_videos":{}, "passwords":{}, "_v"
 PENDING = {}
 LAST_GALI = {}
 PINNED_TEXT = "📌 যা লাগবে, সব পিন করা আছে! 📌\n\n🎬 সেটাপ ভিডিও, 📁 ফাইল, 🔑 পাসওয়ার্ড / Key\nযেইটাই লাগুক, সবকিছু ᎡНܔরি্ঁজঁন্ঁ᚛হ্যা্ঁকা্ঁর্ঁ মেইন চ্যানেলে পিন করা আছে।\n\n👉 চ্যানেলে গিয়ে পিন করা পোস্টে যেইটা লাগবে, ওইটায় চাপ দিন\n👉 বটে গিয়ে সবগুলো চ্যানেলে জয়েন করুন\n👉 ফেসবুক পেজটা ফলো করুন\n👉 তারপর ✅ Verify বাটনে চাপ দিন\n\n🎉 তাহলেই আপনার কাঙ্ক্ষিত জিনিসটা পেয়ে যাবেন ইনশাআল্লাহ!\n\n📢 মেইন চ্যানেল: https://t.me/rhregionhacker\n\nDeveloper by RH CEO RAFI"
-VERIFY_TEXT = "✅ ভেরিফাই সফল হইছে! 🎉\n\n🎬 উপরে ছোট্ট একটা সেটাপ ভিডিও দেওয়া আছে, আগে পুরা ভিডিওটা মন দিয়ে দেখে নিন, তাড়াহুড়া কইরেন না।\n\n👉 ভিডিওতে যেইভাবে দেখানো হইছে, ঠিক ওইভাবেই একটা একটা করে করেন\n👉 তারপর মেইন চ্যানেলে গিয়ে পিন করা পোস্ট থেকে আপনার যেইটা দরকার, ওইটা নিয়ে নিন\n👉 কোনো জায়গায় আটকায় গেলে গ্রুপে জিজ্ঞেস করেন, সাহায্য করা হবে ইনশাআল্লাহ\n\n📢 মেইন চ্যানেল: https://t.me/rhregionhacker\n\nDeveloper by RH CEO RAFI"
+VERIFY_TEXT = "✅ ভেরিফাই সফল হইছে! 🎉\n\n🎬 আগে নিচের লিংকে চাপ দিয়ে ছোট্ট সেটাপ ভিডিওটা পুরা মন দিয়ে দেখে নিন, তাড়াহুড়া কইরেন না।\n👉 ভিডিও: https://t.me/rhregionhacker/1306\n\n📌 তারপর ভিডিওতে যেইভাবে দেখানো হইছে, ঠিক ওইভাবেই একটা একটা করে করেন।\n📁 এরপর মেইন চ্যানেলের উপরেই পিন করা সব লিস্ট আছে, ওইখান থেকে আপনার যেইটা দরকার, ওইটা নিয়ে নিন।\n❓ কোনো জায়গায় আটকায় গেলে গ্রুপে জিজ্ঞেস করেন, সাহায্য করা হবে ইনশাআল্লাহ।\n\n📢 মেইন চ্যানেল: https://t.me/rhregionhacker\n\nDeveloper by RH CEO RAFI"
 
 def refresh_db(force=False):
     global DB_OK, db, LAST_REFRESH
@@ -72,9 +72,9 @@ RESTORE_BY_NAME = {"Md": (2, 2)}
 
 def get_user(uid):
     if uid not in db["users"]:
-        db["users"][uid] = {"points":0, "refs":0, "vip_until":0, "name":"", "username":"", "restored":False, "pending_file":None}
+        db["users"][uid] = {"points":0, "refs":0, "vip_until":0, "name":"", "username":"", "restored":False, "pending_file":None, "verified_once":False}
     u = db["users"][uid]
-    for k, v in [("points",0),("refs",0),("vip_until",0),("name",""),("username",""),("restored",False),("pending_file",None)]:
+    for k, v in [("points",0),("refs",0),("vip_until",0),("name",""),("username",""),("restored",False),("pending_file",None),("verified_once",False)]:
         u.setdefault(k, v)
     return u
 
@@ -293,20 +293,15 @@ async def check_pending(update, context, text):
         await send_password(update, context, text, force_kind=kind)
     return True
 
-async def send_verify_success(message):
+async def send_verify_success(message, uid=None):
     refresh_db()
-    videos = db.get("setup_videos", {})
-    data = videos.get("default")
-    if not data and videos:
-        data = next(iter(videos.values()))
-    if data:
-        try:
-            if data.get("type") == "document":
-                await message.reply_document(data["file_id"], caption="🎬 ছোট্ট সেটাপ ভিডিওটা আগে দেখে নিন ❤️")
-            else:
-                await message.reply_video(data["file_id"], caption="🎬 ছোট্ট সেটাপ ভিডিওটা আগে দেখে নিন ❤️")
-        except:
-            pass
+    if uid:
+        u = get_user(uid)
+        if u.get("verified_once"):
+            await message.reply_text("✅ ভেরিফাই সফল!", reply_markup=BOTTOM)
+            return
+        u["verified_once"] = True
+        save_db()
     await message.reply_text(VERIFY_TEXT, reply_markup=BOTTOM)
 
 GALI_LIST = [
@@ -544,7 +539,7 @@ async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
             db["setup_videos"] = {}
         db["setup_videos"] = {"file_id": file_id, "type": file_type}
         ok = save_db()
-        await msg.reply_text(f"✅ {KIND_NAME.get(kind, kind)} এর সেটাপ ভিডিও সেভ হইছে! {'(অনলাইনে সেভ হইছে)' if ok else '(⚠️ অনলাইনে সেভ হয় নাই, আবার পাঠান)'}\n\nভেরিফাই সফল হইলেই বট এই ভিডিওটা সবাইকে দিবে 🎬", reply_markup=BOTTOM)
+        await msg.reply_text(f"✅ {KIND_NAME.get(kind, kind)} এর সেটাপ ভিডিও সেভ হইছে! {'(অনলাইনে সেভ হইছে)' if ok else '(⚠️ অনলাইনে সেভ হয় নাই, আবার পাঠান)'}", reply_markup=BOTTOM)
         return
     code = gen_code()
     db["files"][code] = {"file_id": file_id, "type": file_type, "caption": msg.caption or ""}
@@ -666,7 +661,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try: await q.message.delete()
         except: pass
         if not code:
-            await send_verify_success(q.message); return
+            await send_verify_success(q.message, uid); return
         data = db["files"].get(code)
         u["pending_file"] = None; save_db()
         if not data:
@@ -677,7 +672,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             elif data["type"] == "audio": await q.message.reply_audio(data["file_id"], caption=data.get("caption",""))
             else: await q.message.reply_document(data["file_id"], caption=data.get("caption",""))
         except: await q.message.reply_text("ফাইল পাঠাতে সমস্যা হইছে।")
-        await send_verify_success(q.message)
+        await send_verify_success(q.message, uid)
         try: username = (await context.bot.get_me()).username
         except: username = "rh_file_store_bot"
         await q.message.reply_text(f"🎉 ফাইল পেয়ে গেছেন!\n\n👇 নিচে আপনার রেফার লিংক দেওয়া আছে:\n🔗 https://t.me/{username}?start=ref_{uid}\n\n👆 এই লিংকটা বন্ধুদের পাঠান, রেফার করে VIP নিন!\n📌 ৭ রেফার = ৪ দিনের VIP অটো চালু হবে\n\nঅথবা নিচের 🔗 রেফার বাটনে চাপ দিলেও আপনার লিংক পাবেন।\n\nDeveloper by RH CEO RAFI", reply_markup=BOTTOM)
