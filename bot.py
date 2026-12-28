@@ -15,7 +15,9 @@ DB_OK = False
 LAST_REFRESH = 0
 db = {"users":{}, "refs":{}, "files":{}, "setup_videos":{}, "passwords":{}, "_v":0}
 PENDING = {}
+LAST_GALI = {}
 PINNED_TEXT = "📌 যা লাগবে, সব পিন করা আছে! 📌\n\n🎬 সেটাপ ভিডিও, 📁 ফাইল, 🔑 পাসওয়ার্ড / Key\nযেইটাই লাগুক, সবকিছু ᎡНܔরি্ঁজঁন্ঁ᚛হ্যা্ঁকা্ঁর্ঁ মেইন চ্যানেলে পিন করা আছে।\n\n👉 চ্যানেলে গিয়ে পিন করা পোস্টে যেইটা লাগবে, ওইটায় চাপ দিন\n👉 বটে গিয়ে সবগুলো চ্যানেলে জয়েন করুন\n👉 ফেসবুক পেজটা ফলো করুন\n👉 তারপর ✅ Verify বাটনে চাপ দিন\n\n🎉 তাহলেই আপনার কাঙ্ক্ষিত জিনিসটা পেয়ে যাবেন ইনশাআল্লাহ!\n\n📢 মেইন চ্যানেল: https://t.me/rhregionhacker\n\nDeveloper by RH CEO RAFI"
+VERIFY_TEXT = "✅ ভেরিফাই সফল হইছে! 🎉\n\n🎬 উপরে ছোট্ট একটা সেটাপ ভিডিও দেওয়া আছে, আগে পুরা ভিডিওটা মন দিয়ে দেখে নিন, তাড়াহুড়া কইরেন না।\n\n👉 ভিডিওতে যেইভাবে দেখানো হইছে, ঠিক ওইভাবেই একটা একটা করে করেন\n👉 তারপর মেইন চ্যানেলে গিয়ে পিন করা পোস্ট থেকে আপনার যেইটা দরকার, ওইটা নিয়ে নিন\n👉 কোনো জায়গায় আটকায় গেলে গ্রুপে জিজ্ঞেস করেন, সাহায্য করা হবে ইনশাআল্লাহ\n\n📢 মেইন চ্যানেল: https://t.me/rhregionhacker\n\nDeveloper by RH CEO RAFI"
 
 def refresh_db(force=False):
     global DB_OK, db, LAST_REFRESH
@@ -291,6 +293,22 @@ async def check_pending(update, context, text):
         await send_password(update, context, text, force_kind=kind)
     return True
 
+async def send_verify_success(message):
+    refresh_db()
+    videos = db.get("setup_videos", {})
+    data = videos.get("default")
+    if not data and videos:
+        data = next(iter(videos.values()))
+    if data:
+        try:
+            if data.get("type") == "document":
+                await message.reply_document(data["file_id"], caption="🎬 ছোট্ট সেটাপ ভিডিওটা আগে দেখে নিন ❤️")
+            else:
+                await message.reply_video(data["file_id"], caption="🎬 ছোট্ট সেটাপ ভিডিওটা আগে দেখে নিন ❤️")
+        except:
+            pass
+    await message.reply_text(VERIFY_TEXT, reply_markup=BOTTOM)
+
 GALI_LIST = [
     "তুই একটা আস্ত গাধা, মাথায় গোবর ছাড়া কিচ্ছু নাই 😂",
     "তোর বুদ্ধি দেখে কাকও হাসে, কা কা করে 😂",
@@ -302,6 +320,26 @@ GALI_LIST = [
     "তোর বুদ্ধি এত কম, ক্যালকুলেটরও তোরে দেখে এরর দেয় 😂",
     "চুপ থাক তুই, তুই কথা কইলেই গ্রুপের মান সম্মান শেষ 😂",
     "তুই একটা জোকার, সার্কাসে চাকরি নে গিয়া, ভালো ইনকাম হবে 😂",
+    "তুই কথা কইলেই মনে হয় রেডিওতে ঝিরঝির শব্দ হইতেছে 😂",
+    "তোরে বুঝাইতে গেলে বইও লজ্জা পাইয়া বন্ধ হয়ে যাবে 😂",
+    "তুই হইলি গ্রুপের অফিসিয়াল মাথাব্যথা, ওষুধেও কাজ হয় না 😂",
+    "তোর মাথায় বুদ্ধি খুঁজতে গিয়া গুগলও হাল ছাইড়া দিছে 😂",
+    "তুই এত আবাল, আয়নাও তোরে দেখে মুখ ঘুরায় নেয় 😂",
+    "তোরে দেখলেই বুঝা যায়, সবাই মানুষ হইলেও তুই এক্সট্রা 😂",
+    "তুই হইলি সেই ছাত্র, যারে মাস্টারও দেখলে ছুটি নেয় 😂",
+    "তোর কথা শুনলে ঘুমও পালায়, এত বিরক্তিকর তুই 😂",
+    "তুই একটা চলন্ত কমেডি, টিকিট কাইটা দেখা উচিত তোরে 😂",
+    "তোর বুদ্ধি এত ধীর, কচ্ছপও তোরে ওভারটেক করে 😂",
+    "তুই গ্রুপে আসলেই নেটওয়ার্কও ভয় পাইয়া যায় 😂",
+    "তোরে কিছু কইলেই উল্টা বুঝিস, মাথা কি উল্টা লাগানো নাকি 😂",
+    "তুই হইলি পাড়ার সেই পাগল, যারে সবাই চিনে কিন্তু কেউ ডাকে না 😂",
+    "তোর হাসি দেখলে কান্নাও লজ্জা পায় 😂",
+    "তুই এত ফালতু, ফালতু শব্দটাও তোরে দেখে অপমান বোধ করে 😂",
+    "তোরে বুদ্ধি দিতে গেলে বুদ্ধিও পালায় যাবে 😂",
+    "তুই হইলি গ্রুপের লোডশেডিং, আসলেই সব অন্ধকার 😂",
+    "তোর মাথা খালি বইলাই এত শব্দ হয়, ঢোলের মতো 😂",
+    "তুই কথা কম ক, গ্রুপের শান্তি বাঁচা 😂",
+    "তোরে দেখলে মনে হয়, ভুল করে মানুষ বানায় ফেলছে 😂",
 ]
 
 async def gali_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -321,7 +359,11 @@ async def gali_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     try: await update.message.delete()
     except: pass
-    await context.bot.send_message(update.effective_chat.id, f"🤬 {target_name}\n{random.choice(GALI_LIST)}")
+    chat_id = update.effective_chat.id
+    choices = [g for g in GALI_LIST if g != LAST_GALI.get(chat_id)]
+    gali = random.choice(choices)
+    LAST_GALI[chat_id] = gali
+    await context.bot.send_message(chat_id, f"🤬 {target_name}\n{gali}")
 
 async def welcome_new(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.message
@@ -502,7 +544,7 @@ async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
             db["setup_videos"] = {}
         db["setup_videos"] = {"file_id": file_id, "type": file_type}
         ok = save_db()
-        await msg.reply_text(f"✅ {KIND_NAME.get(kind, kind)} এর সেটাপ ভিডিও সেভ হইছে! {'(অনলাইনে সেভ হইছে)' if ok else '(⚠️ অনলাইনে সেভ হয় নাই, আবার পাঠান)'}\n\nএখন গ্রুপে কেউ {KIND_NAME.get(kind, kind)} এর ভিডিও চাইলেই বট এইটা দিয়ে দিবে 🎬", reply_markup=BOTTOM)
+        await msg.reply_text(f"✅ {KIND_NAME.get(kind, kind)} এর সেটাপ ভিডিও সেভ হইছে! {'(অনলাইনে সেভ হইছে)' if ok else '(⚠️ অনলাইনে সেভ হয় নাই, আবার পাঠান)'}\n\nভেরিফাই সফল হইলেই বট এই ভিডিওটা সবাইকে দিবে 🎬", reply_markup=BOTTOM)
         return
     code = gen_code()
     db["files"][code] = {"file_id": file_id, "type": file_type, "caption": msg.caption or ""}
@@ -624,7 +666,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try: await q.message.delete()
         except: pass
         if not code:
-            await q.message.reply_text("✅ ভেরিফাই সফল! V5\nএখন ফাইলের লিংকে চাপ দিন।", reply_markup=BOTTOM); return
+            await send_verify_success(q.message); return
         data = db["files"].get(code)
         u["pending_file"] = None; save_db()
         if not data:
@@ -635,6 +677,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             elif data["type"] == "audio": await q.message.reply_audio(data["file_id"], caption=data.get("caption",""))
             else: await q.message.reply_document(data["file_id"], caption=data.get("caption",""))
         except: await q.message.reply_text("ফাইল পাঠাতে সমস্যা হইছে।")
+        await send_verify_success(q.message)
         try: username = (await context.bot.get_me()).username
         except: username = "rh_file_store_bot"
         await q.message.reply_text(f"🎉 ফাইল পেয়ে গেছেন!\n\n👇 নিচে আপনার রেফার লিংক দেওয়া আছে:\n🔗 https://t.me/{username}?start=ref_{uid}\n\n👆 এই লিংকটা বন্ধুদের পাঠান, রেফার করে VIP নিন!\n📌 ৭ রেফার = ৪ দিনের VIP অটো চালু হবে\n\nঅথবা নিচের 🔗 রেফার বাটনে চাপ দিলেও আপনার লিংক পাবেন।\n\nDeveloper by RH CEO RAFI", reply_markup=BOTTOM)
