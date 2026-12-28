@@ -15,6 +15,7 @@ DB_OK = False
 LAST_REFRESH = 0
 db = {"users":{}, "refs":{}, "files":{}, "setup_videos":{}, "passwords":{}, "_v":0}
 PENDING = {}
+PINNED_TEXT = "📌 যা লাগবে, সব পিন করা আছে! 📌\n\n🎬 সেটাপ ভিডিও, 📁 ফাইল, 🔑 পাসওয়ার্ড / Key\nযেইটাই লাগুক, সবকিছু ᎡНܔরি্ঁজঁন্ঁ᚛হ্যা্ঁকা্ঁর্ঁ মেইন চ্যানেলে পিন করা আছে।\n\n👉 চ্যানেলে গিয়ে পিন করা পোস্টে যেইটা লাগবে, ওইটায় চাপ দিন\n👉 বটে গিয়ে সবগুলো চ্যানেলে জয়েন করুন\n👉 ফেসবুক পেজটা ফলো করুন\n👉 তারপর ✅ Verify বাটনে চাপ দিন\n\n🎉 তাহলেই আপনার কাঙ্ক্ষিত জিনিসটা পেয়ে যাবেন ইনশাআল্লাহ!\n\n📢 মেইন চ্যানেল: https://t.me/rhregionhacker\n\nDeveloper by RH CEO RAFI"
 
 def refresh_db(force=False):
     global DB_OK, db, LAST_REFRESH
@@ -337,11 +338,10 @@ async def group_moderation(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     text = (msg.text or msg.caption or "").lower()
     if text and not has_link(msg):
-        if await check_pending(update, context, text): return
-        if is_password_ask(text):
-            await send_password(update, context, text); return
-        if is_setup_ask(text):
-            await send_setup_video(update, context, text); return
+        if is_password_ask(text) or is_setup_ask(text) or "ফাইল" in text or "file" in text:
+            try: await msg.reply_text(PINNED_TEXT)
+            except: pass
+            return
     if user and not user.is_bot:
         if refresh_db():
             uid = str(user.id)
@@ -575,10 +575,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(f"✅ VIP বন্ধ হইছে!\n\n👤 {display_name(target_id, target)}\n❌ এখন VIP নাই", reply_markup=admin_menu())
             return
     if await check_pending(update, context, text.lower()): return
-    if is_password_ask(text):
-        await send_password(update, context, text); return
-    if is_setup_ask(text):
-        await send_setup_video(update, context, text); return
+    if is_password_ask(text) or is_setup_ask(text) or "ফাইল" in text.lower() or "file" in text.lower():
+        await update.message.reply_text(PINNED_TEXT); return
     refresh_db()
     uid = str(update.effective_user.id); u = get_user(uid)
     u["name"] = update.effective_user.first_name or ""; u["username"] = update.effective_user.username or ""
