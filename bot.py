@@ -195,7 +195,7 @@ def is_inbox_call(text):
             return True
     return bool(re.search(r"\bi[^a-z0-9]*b\b", text))
 
-ALIASES = {"guild": ["guild", "গিল্ড", "gild"], "like": ["like", "লাইক", "laik"]}
+ALIASES = {"guild": ["guild", "গিল্ড", "gild"], "like": ["like", "লাইক", "laik"], "glory": ["glory", "গ্লোরি", "glori"]}
 
 def detect_kind(text):
     text = text.lower()
@@ -214,8 +214,14 @@ def is_password_ask(text):
         return True
     return any(x in text for x in ["পাসওয়ার্ড", "পাসওয়ার্ড", "password", "passward", "পাস ক", "key কই", "key দাও", "key লাগবে", "কি কই", "কি দাও", "কি লাগবে"])
 
+def is_pinned_ask(text):
+    text = text.lower()
+    if is_password_ask(text) or is_setup_ask(text) or detect_kind(text):
+        return True
+    return any(x in text for x in ["ফাইল", "file", "গিল্ড", "লাইক", "গ্লোরি", "guild", "like", "glory", "লাইক বট", "গিল্ড বট", "গ্লোরি বট", "like bot", "guild bot", "glory bot"])
+
 SETUP_CAPTION = "🎬 এই নিন {name} এর সেটাপ ভিডিওটা ❤️\n\n👀 ভালোভাবে পুরা ভিডিওটা মন দিয়ে দেখে নিন, তাড়াহুড়া কইরেন না।\n📌 ভিডিওতে যেইভাবে দেখানো হইছে, ঠিক ওইভাবেই একটা একটা করে করেন, তাহলেই হয়ে যাবে ইনশাআল্লাহ।\n\n❓ তারপরও কোথাও আটকায় গেলে গ্রুপে জিজ্ঞেস করেন, Admin সাহায্য করবে।\n\nDeveloper by RH CEO RAFI"
-KIND_NAME = {"guild": "গিল্ড বট", "like": "লাইক বট", "default": "সেটাপ"}
+KIND_NAME = {"guild": "গিল্ড বট", "like": "লাইক বট", "glory": "গ্লোরি বট", "default": "সেটাপ"}
 
 def pending_key(update):
     uid = update.effective_user.id if update.effective_user else 0
@@ -338,7 +344,7 @@ async def group_moderation(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     text = (msg.text or msg.caption or "").lower()
     if text and not has_link(msg):
-        if is_password_ask(text) or is_setup_ask(text) or "ফাইল" in text or "file" in text:
+        if is_pinned_ask(text):
             try: await msg.reply_text(PINNED_TEXT)
             except: pass
             return
@@ -575,7 +581,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text(f"✅ VIP বন্ধ হইছে!\n\n👤 {display_name(target_id, target)}\n❌ এখন VIP নাই", reply_markup=admin_menu())
             return
     if await check_pending(update, context, text.lower()): return
-    if is_password_ask(text) or is_setup_ask(text) or "ফাইল" in text.lower() or "file" in text.lower():
+    if is_pinned_ask(text):
         await update.message.reply_text(PINNED_TEXT); return
     refresh_db()
     uid = str(update.effective_user.id); u = get_user(uid)
