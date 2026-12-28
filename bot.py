@@ -500,7 +500,7 @@ def vip_text(u):
 
 def refer_text(username, uid):
     u = get_user(uid)
-    return f"🔗 আপনার রেফার লিংক:\nhttps://t.me/{username}?start=ref_{uid}\n\n👤 আপনার রেফার: {u['refs']} টা\n⭐ আপনার পয়েন্ট: {u['points']} পয়েন্ট\n\n{vip_text(u)}\n\n📌 নিয়ম:\n• ১ রেফার = ১ পয়েন্ট\n• ৪ পয়েন্ট হইলেই ২ দিনের VIP আর ৪টা বট অটো চালু হবে\n\nDeveloper by RH CEO RAFI"
+    return f"🔗 আপনার রেফার লিংক:\nhttps://t.me/{username}?start=ref_{uid}\n\n👤 আপনার রেফার: {u['refs']} টা\n⭐ আপনার পয়েন্ট: {u['points']} পয়েন্ট\n\n{vip_text(u)}\n\n📌 নিয়ম:\n• ১ রেফার = ১ পয়েন্ট\n• ২ পয়েন্ট হইলেই ১ দিনের VIP লাইক অটো চালু হবে\n\nDeveloper by RH CEO RAFI"
 
 def top_text():
     all_users = dict(db["users"])
@@ -563,13 +563,13 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if ref_id != uid and not u.get("counted"):
             u["ref_by"] = ref_id; u["counted"] = True
             ru = get_user(ref_id); ru["refs"] += 1; ru["points"] += 1; db["refs"][ref_id] = ru["refs"]
-            while ru["points"] >= 4:
-                ru["points"] -= 4; now = int(time.time())
-                ru["vip_until"] = ru["vip_until"] + 2*24*3600 if ru.get("vip_until",0) > now else now + 2*24*3600
-                try: await context.bot.send_message(ref_id, f"🎉 অভিনন্দন! ৪ রেফার সম্পূর্ণ\n👑 ২ দিনের VIP আর ৪টা বট চালু / বাড়ানো হইছে!\n{vip_text(ru)}\n⭐ বাকি পয়েন্ট: {ru['points']}", reply_markup=BOTTOM)
+            while ru["points"] >= 2:
+                ru["points"] -= 2; now = int(time.time())
+                ru["vip_until"] = ru["vip_until"] + 1*24*3600 if ru.get("vip_until",0) > now else now + 1*24*3600
+                try: await context.bot.send_message(ref_id, f"🎉 অভিনন্দন! ২ রেফার সম্পূর্ণ\n👑 ১ দিনের VIP লাইক চালু / বাড়ানো হইছে!\n{vip_text(ru)}\n⭐ বাকি পয়েন্ট: {ru['points']}", reply_markup=BOTTOM)
                 except: pass
             if ru["points"] > 0:
-                try: await context.bot.send_message(ref_id, f"🎉 নতুন রেফার! +১ পয়েন্ট\n👤 মোট রেফার: {ru['refs']} টা\n⭐ মোট পয়েন্ট: {ru['points']} / ৪\n{vip_text(ru)}", reply_markup=BOTTOM)
+                try: await context.bot.send_message(ref_id, f"🎉 নতুন রেফার! +১ পয়েন্ট\n👤 মোট রেফার: {ru['refs']} টা\n⭐ মোট পয়েন্ট: {ru['points']} / ২\n{vip_text(ru)}", reply_markup=BOTTOM)
                 except: pass
     u["pending_file"] = arg.replace("file_", "") if arg.startswith("file_") else None
     save_db()
@@ -599,15 +599,15 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
         parts = text.split()
         if mode == "give":
             if len(parts) < 2 or not parts[1].isdigit():
-                await update.message.reply_text("❌ এইভাবে লিখেন:\n@username 2\n\nমানে ২ দিনের VIP আর ৪টা বট", reply_markup=admin_menu()); return
+                await update.message.reply_text("❌ এইভাবে লিখেন:\n@username 1\n\nমানে ১ দিনের VIP লাইক", reply_markup=admin_menu()); return
             target_id, target = find_user(parts[0]); days = int(parts[1])
             if not target:
                 await update.message.reply_text("❌ এই ইউজারকে পাওয়া যায় নাই।\nওই ইউজারকে আগে বটে /start দিতে বলেন, তারপর আবার চেষ্টা করেন।", reply_markup=admin_menu()); return
             now = int(time.time())
             target["vip_until"] = target["vip_until"] + days*24*3600 if target.get("vip_until",0) > now else now + days*24*3600
             save_db()
-            await update.message.reply_text(f"✅ VIP চালু হইছে!\n\n👤 {display_name(target_id, target)}\n👑 {days} দিনের VIP আর ৪টা বট দেওয়া হইছে\n{vip_status(target)}", reply_markup=admin_menu())
-            try: await context.bot.send_message(target_id, f"🎉 অভিনন্দন! Admin আপনাকে {days} দিনের VIP আর ৪টা বট দিছে!\n{vip_text(target)}", reply_markup=BOTTOM)
+            await update.message.reply_text(f"✅ VIP চালু হইছে!\n\n👤 {display_name(target_id, target)}\n👑 {days} দিনের VIP লাইক দেওয়া হইছে\n{vip_status(target)}", reply_markup=admin_menu())
+            try: await context.bot.send_message(target_id, f"🎉 অভিনন্দন! Admin আপনাকে {days} দিনের VIP লাইক দিছে!\n{vip_text(target)}", reply_markup=BOTTOM)
             except: pass
             return
         if mode == "remove":
@@ -649,7 +649,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await q.message.reply_text(vips_text(), reply_markup=admin_menu())
         elif q.data == "admin_give":
             context.user_data["admin_wait"] = "give"
-            await q.message.reply_text("➕ কাকে কত দিনের VIP আর ৪টা বট দিবেন, এইভাবে লিখে পাঠান:\n\n@username 2\n\nমানে ওই ইউজারকে ২ দিনের VIP আর ৪টা বট\nইউজারের ID দিয়েও হবে: 123456789 2")
+            await q.message.reply_text("➕ কাকে কত দিনের VIP লাইক দিবেন, এইভাবে লিখে পাঠান:\n\n@username 1\n\nমানে ওই ইউজারকে ১ দিনের VIP লাইক\nইউজারের ID দিয়েও হবে: 123456789 1")
         elif q.data == "admin_remove":
             context.user_data["admin_wait"] = "remove"
             await q.message.reply_text("➖ কার VIP বন্ধ করবেন, এইভাবে লিখে পাঠান:\n\n@username")
@@ -675,7 +675,7 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await send_verify_success(q.message, uid)
         try: username = (await context.bot.get_me()).username
         except: username = "rh_file_store_bot"
-        await q.message.reply_text(f"🎉 ফাইল পেয়ে গেছেন!\n\n👇 নিচে আপনার রেফার লিংক দেওয়া আছে:\n🔗 https://t.me/{username}?start=ref_{uid}\n\n👆 এই লিংকটা বন্ধুদের পাঠান, রেফার করে VIP নিন!\n📌 ৪ রেফার = ২ দিনের VIP আর ৪টা বট অটো চালু হবে\n\nঅথবা নিচের 🔗 রেফার বাটনে চাপ দিলেও আপনার লিংক পাবেন।\n\nDeveloper by RH CEO RAFI", reply_markup=BOTTOM)
+        await q.message.reply_text(f"🎉 ফাইল পেয়ে গেছেন!\n\n👇 নিচে আপনার রেফার লিংক দেওয়া আছে:\n🔗 https://t.me/{username}?start=ref_{uid}\n\n👆 এই লিংকটা বন্ধুদের পাঠান, রেফার করে VIP নিন!\n📌 ২ রেফার = ১ দিনের VIP লাইক অটো চালু হবে\n\nঅথবা নিচের 🔗 রেফার বাটনে চাপ দিলেও আপনার লিংক পাবেন।\n\nDeveloper by RH CEO RAFI", reply_markup=BOTTOM)
     elif q.data == "refer":
         save_db()
         try: username = (await context.bot.get_me()).username
