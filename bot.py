@@ -37,6 +37,9 @@ def refresh_db(force=False):
                     if data.get("_v", 0) < db.get("_v", 0):
                         print("OLD DB IGNORED", data.get("_v"), db.get("_v"), flush=True)
                         DB_OK = True; LAST_REFRESH = time.time(); return True
+                    for k, v in db.get("passwords", {}).items(): data["passwords"].setdefault(k, v)
+                    for k, v in db.get("setup_videos", {}).items(): data["setup_videos"].setdefault(k, v)
+                    for k, v in db.get("files", {}).items(): data["files"].setdefault(k, v)
                     db = data; DB_OK = True; LAST_REFRESH = time.time(); return True
         except Exception as e: print("LOAD ERR", e, flush=True)
         time.sleep(1)
