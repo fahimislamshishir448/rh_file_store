@@ -72,9 +72,9 @@ RESTORE_BY_NAME = {"Md": (2, 2)}
 
 def get_user(uid):
     if uid not in db["users"]:
-        db["users"][uid] = {"points":0, "refs":0, "vip_until":0, "name":"", "username":"", "restored":False, "pending_file":None, "verified_once":False}
+        db["users"][uid] = {"points":0, "refs":0, "vip_until":0, "name":"", "username":"", "restored":False, "pending_file":None, "verified_once":False, "ff_uid":"", "waiting_uid":False}
     u = db["users"][uid]
-    for k, v in [("points",0),("refs",0),("vip_until",0),("name",""),("username",""),("restored",False),("pending_file",None),("verified_once",False)]:
+    for k, v in [("points",0),("refs",0),("vip_until",0),("name",""),("username",""),("restored",False),("pending_file",None),("verified_once",False),("ff_uid",""),("waiting_uid",False)]:
         u.setdefault(k, v)
     return u
 
@@ -141,7 +141,7 @@ def users_text():
     if not users: return "👥 এখনো কোনো ইউজার নাই।"
     txt = "👥 কে কত রেফার করছে:\n\n"
     for i, (u_id, d) in enumerate(users[:30], 1):
-        txt += f"{i}. {display_name(u_id, d)}\n   🔗 রেফার: {d.get('refs',0)} টা | ⭐ পয়েন্ট: {d.get('points',0)}\n   {vip_status(d)}\n   🆔 ID: {u_id}\n\n"
+        txt += f"{i}. {display_name(u_id, d)}\n   🔗 রেফার: {d.get('refs',0)} টা | ⭐ পয়েন্ট: {d.get('points',0)}\n   {vip_status(d)}\n   🎮 ফ্রি ফায়ার UID: {d.get('ff_uid') or 'দেওয়া হয় নাই'}\n   🆔 ID: {u_id}\n\n"
     if len(users) > 30: txt += f"...আরো {len(users)-30} জন আছে"
     return txt
 
@@ -152,7 +152,7 @@ def vips_text():
     if not vips: return "👑 এখন কারো VIP চালু নাই।"
     txt = "👑 VIP লিস্ট ও মেয়াদ:\n\n"
     for i, (u_id, d) in enumerate(vips, 1):
-        txt += f"{i}. {display_name(u_id, d)}\n   {vip_status(d)}\n   🔗 রেফার: {d.get('refs',0)} টা | 🆔 ID: {u_id}\n\n"
+        txt += f"{i}. {display_name(u_id, d)}\n   {vip_status(d)}\n   🎮 ফ্রি ফায়ার UID: {d.get('ff_uid') or 'দেওয়া হয় নাই'}\n   🔗 রেফার: {d.get('refs',0)} টা | 🆔 ID: {u_id}\n\n"
     return txt
 
 def find_user(target):
@@ -495,7 +495,7 @@ def vip_text(u):
     now = int(time.time())
     if u.get("vip_until",0) > now:
         left = u["vip_until"] - now
-        return f"👑 VIP চালু আছে - বাকি: {left//86400} দিন {(left%86400)//3600} ঘন্টা\n📅 মেয়াদ শেষ: {fmt_date(u['vip_until'])}"
+        return f"👑 VIP চালু আছে - বাকি: {left//86400} দিন {(left%86400)//3600} ঘন্টা\n📅 মেয়াদ শেষ: {fmt_date(u['vip_until'])}\n🎮 ফ্রি ফায়ার UID: {u.get('ff_uid') or 'দেওয়া হয় নাই'}"
     return "❌ VIP চালু নাই"
 
 def refer_text(username, uid):
@@ -566,7 +566,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
             while ru["points"] >= 2:
                 ru["points"] -= 2; now = int(time.time())
                 ru["vip_until"] = ru["vip_until"] + 1*24*3600 if ru.get("vip_until",0) > now else now + 1*24*3600
-                try: await context.bot.send_message(ref_id, f"🎉 অভিনন্দন! ২ রেফার সম্পূর্ণ\n👑 ১ দিনের VIP লাইক চালু / বাড়ানো হইছে!\n{vip_text(ru)}\n⭐ বাকি পয়েন্ট: {ru['points']}", reply_markup=BOTTOM)
+                ru["waiting_uid"] = True
+                try: await context.bot.send_message(ref_id, f"🎉 অভিনন্দন! ২ রেফার সম্পূর্ণ\n👑 আপনার ১ দিনের অটো VIP লাইক চালু হইছে!\n{vip_text(ru)}\n⭐ বাকি পয়েন্ট: {ru['points']}\n\n🎮 দয়া করে এখানে আপনার ফ্রি ফায়ার UID টা দেন।\nশুধু UID নাম্বারটা লিখে পাঠাইলেই হবে।", reply_markup=BOTTOM)
                 except: pass
             if ru["points"] > 0:
                 try: await context.bot.send_message(ref_id, f"🎉 নতুন রেফার! +১ পয়েন্ট\n👤 মোট রেফার: {ru['refs']} টা\n⭐ মোট পয়েন্ট: {ru['points']} / ২\n{vip_text(ru)}", reply_markup=BOTTOM)
@@ -605,9 +606,10 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await update.message.reply_text("❌ এই ইউজারকে পাওয়া যায় নাই।\nওই ইউজারকে আগে বটে /start দিতে বলেন, তারপর আবার চেষ্টা করেন।", reply_markup=admin_menu()); return
             now = int(time.time())
             target["vip_until"] = target["vip_until"] + days*24*3600 if target.get("vip_until",0) > now else now + days*24*3600
+            target["waiting_uid"] = True
             save_db()
-            await update.message.reply_text(f"✅ VIP চালু হইছে!\n\n👤 {display_name(target_id, target)}\n👑 {days} দিনের VIP লাইক দেওয়া হইছে\n{vip_status(target)}", reply_markup=admin_menu())
-            try: await context.bot.send_message(target_id, f"🎉 অভিনন্দন! Admin আপনাকে {days} দিনের VIP লাইক দিছে!\n{vip_text(target)}", reply_markup=BOTTOM)
+            await update.message.reply_text(f"✅ VIP চালু হইছে!\n\n👤 {display_name(target_id, target)}\n👑 {days} দিনের VIP লাইক দেওয়া হইছে\n{vip_status(target)}\n🎮 ফ্রি ফায়ার UID: {target.get('ff_uid') or 'দেওয়া হয় নাই, বট চাইছে'}", reply_markup=admin_menu())
+            try: await context.bot.send_message(target_id, f"🎉 অভিনন্দন! Admin আপনাকে {days} দিনের VIP লাইক দিছে!\n{vip_text(target)}\n\n🎮 দয়া করে এখানে আপনার ফ্রি ফায়ার UID টা দেন।\nশুধু UID নাম্বারটা লিখে পাঠাইলেই হবে।", reply_markup=BOTTOM)
             except: pass
             return
         if mode == "remove":
@@ -617,13 +619,28 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             target["vip_until"] = 0; save_db()
             await update.message.reply_text(f"✅ VIP বন্ধ হইছে!\n\n👤 {display_name(target_id, target)}\n❌ এখন VIP নাই", reply_markup=admin_menu())
             return
-    if await check_pending(update, context, text.lower()): return
-    if is_pinned_ask(text):
-        await update.message.reply_text(PINNED_TEXT); return
     refresh_db()
     uid = str(update.effective_user.id); u = get_user(uid)
     u["name"] = update.effective_user.first_name or ""; u["username"] = update.effective_user.username or ""
-    try_restore(uid); save_db()
+    try_restore(uid)
+    uid_match = re.match(r"^(?:uid\s*[:：]?\s*)?(\d{6,15})$", text, re.IGNORECASE)
+    if uid_match:
+        old_uid = u.get("ff_uid") or ""
+        u["ff_uid"] = uid_match.group(1); u["waiting_uid"] = False
+        save_db()
+        if old_uid and old_uid != u["ff_uid"]:
+            await update.message.reply_text(f"✅ ফ্রি ফায়ার UID বদলে সেভ হইছে!\n\n🎮 আগের UID: {old_uid}\n🎮 নতুন UID: {u['ff_uid']}\n\n{vip_text(u)}", reply_markup=BOTTOM)
+        else:
+            await update.message.reply_text(f"✅ ফ্রি ফায়ার UID সেভ হইছে!\n\n🎮 আপনার UID: {u['ff_uid']}\n\n{vip_text(u)}\n\nপরে বদলাতে চাইলে নতুন UID নাম্বারটা পাঠায় দিলেই হবে।", reply_markup=BOTTOM)
+        return
+    if u.get("waiting_uid") and text not in ["🔗 রেফার", "🏆 টপ রেফার"]:
+        save_db()
+        await update.message.reply_text("🎮 দয়া করে শুধু আপনার ফ্রি ফায়ার UID নাম্বারটা লিখে পাঠান।\nযেমন: 1234567890", reply_markup=BOTTOM)
+        return
+    if await check_pending(update, context, text.lower()): return
+    if is_pinned_ask(text):
+        await update.message.reply_text(PINNED_TEXT); return
+    save_db()
     if text == "🔗 রেফার":
         try: username = (await context.bot.get_me()).username
         except: username = "rh_file_store_bot"
