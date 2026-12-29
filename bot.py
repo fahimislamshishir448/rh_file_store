@@ -558,6 +558,8 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try_restore(uid)
     arg = context.args[0] if context.args else ""
     print("START V5", uid, arg, flush=True)
+    if not arg.startswith("file_"):
+        u["verified_once"] = False
     if arg.startswith("ref_"):
         ref_id = arg.replace("ref_", "")
         if ref_id != uid and not u.get("counted"):
