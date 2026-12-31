@@ -1,3 +1,4 @@
+python
 import os, random, string, time, requests, re, threading, asyncio
 from datetime import datetime, timezone, timedelta
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton, ChatPermissions, Update
@@ -102,7 +103,16 @@ def queue_save():
         SAVE_RUNNING = True
     threading.Thread(target=_save_worker, daemon=True).start()
 
-refresh_db(force=True)
+try:
+    vr = requests.get(f"https://api.jsonbin.io/v3/b/{BIN_ID}/versions", headers={"X-Master-Key": API_KEY}, timeout=15)
+    print("VERSIONS CHECK", vr.status_code, vr.text[:3000], flush=True)
+except Exception as e:
+    print("VERSIONS ERR", e, flush=True)
+
+if not refresh_db(force=True):
+    print("DB LOAD FAIL, BOT STOPPED TO PROTECT DATA", flush=True)
+    raise SystemExit(1)
+print("DB LOADED users=", len(db.get("users", {})), "files=", len(db.get("files", {})), flush=True)
 RESTORE = {"rhceorafi": (11, 4), "rhzonepusher": (0, 0), "maraj1122": (0, 0), "itsrakib975": (0, 0)}
 RESTORE_BY_NAME = {"Md": (2, 2)}
 
