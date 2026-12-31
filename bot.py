@@ -1,4 +1,4 @@
-import os, random, string, time, requests, re
+import os, random, string, time, requests, re, threading, asyncio
 from datetime import datetime, timezone, timedelta
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton, ChatPermissions, Update
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, ContextTypes, filters
@@ -13,15 +13,29 @@ API_KEY = "$2a$10$9.bMPtTAbLy6HAnOZ7lqJuwify6WCy39bBnO4ONCShfD5JuTFIdba"
 HEADERS = {"X-Master-Key": API_KEY, "Content-Type": "application/json", "X-Bin-Versioning": "false"}
 DB_OK = False
 LAST_REFRESH = 0
+BOT_USERNAME = ""
+SAVE_LOCK = threading.Lock()
+SAVE_RUNNING = False
+SAVE_AGAIN = False
 db = {"users":{}, "refs":{}, "files":{}, "setup_videos":{}, "passwords":{}, "_v":0}
 PENDING = {}
 LAST_GALI = {}
 PINNED_TEXT = "📌 যা লাগবে, সব পিন করা আছে! 📌\n\n🎬 সেটাপ ভিডিও, 📁 ফাইল, 🔑 পাসওয়ার্ড / Key\nযেইটাই লাগুক, সবকিছু ᎡНܔরি্ঁজঁন্ঁ᚛হ্যা্ঁকা্ঁর্ঁ মেইন চ্যানেলে পিন করা আছে।\n\n👉 চ্যানেলে গিয়ে পিন করা পোস্টে যেইটা লাগবে, ওইটায় চাপ দিন\n👉 বটে গিয়ে সবগুলো চ্যানেলে জয়েন করুন\n👉 ফেসবুক পেজটা ফলো করুন\n👉 তারপর ✅ Verify বাটনে চাপ দিন\n\n🎉 তাহলেই আপনার কাঙ্ক্ষিত জিনিসটা পেয়ে যাবেন ইনশাআল্লাহ!\n\n📢 মেইন চ্যানেল: https://t.me/rhregionhacker\n\nDeveloper by RH CEO RAFI"
 VERIFY_TEXT = "✅ ভেরিফাই সফল হইছে! 🎉\n\n🎬 আগে নিচের লিংকে চাপ দিয়ে ছোট্ট সেটাপ ভিডিওটা পুরা মন দিয়ে দেখে নিন, তাড়াহুড়া কইরেন না।\n👉 ভিডিও: https://t.me/rhregionhacker/1335\n\n📌 তারপর ভিডিওতে যেইভাবে দেখানো হইছে, ঠিক ওইভাবেই একটা একটা করে করেন।\n📁 এরপর মেইন চ্যানেলের উপরেই পিন করা সব লিস্ট আছে, ওইখান থেকে আপনার যেইটা দরকার, ওইটা নিয়ে নিন।\n❓ কোনো জায়গায় আটকায় গেলে গ্রুপে জিজ্ঞেস করেন, সাহায্য করা হবে ইনশাআল্লাহ।\n\n📢 মেইন চ্যানেল: https://t.me/rhregionhacker\n\nDeveloper by RH CEO RAFI"
 
+async def get_username(context):
+    global BOT_USERNAME
+    if BOT_USERNAME:
+        return BOT_USERNAME
+    try:
+        BOT_USERNAME = (await context.bot.get_me()).username
+    except:
+        BOT_USERNAME = "rh_file_store_bot"
+    return BOT_USERNAME
+
 def refresh_db(force=False):
     global DB_OK, db, LAST_REFRESH
-    if DB_OK and not force and time.time() - LAST_REFRESH < 20:
+    if DB_OK and not force:
         return True
     for i in range(3):
         try:
@@ -55,16 +69,38 @@ def refresh_db(force=False):
 def save_db():
     global LAST_REFRESH
     if not DB_OK: return False
-    db["_v"] = db.get("_v", 0) + 1
-    for i in range(3):
-        try:
-            r = requests.put(f"https://api.jsonbin.io/v3/b/{BIN_ID}", headers=HEADERS, json=db, timeout=15)
-            print("SAVE", r.status_code, db["_v"], flush=True)
-            if r.status_code == 200:
-                LAST_REFRESH = time.time(); return True
-        except Exception as e: print("SAVE ERR", e, flush=True)
-        time.sleep(1)
+    with SAVE_LOCK:
+        db["_v"] = db.get("_v", 0) + 1
+        snapshot = dict(db)
+        for i in range(3):
+            try:
+                r = requests.put(f"https://api.jsonbin.io/v3/b/{BIN_ID}", headers=HEADERS, json=snapshot, timeout=15)
+                print("SAVE", r.status_code, snapshot["_v"], flush=True)
+                if r.status_code == 200:
+                    LAST_REFRESH = time.time(); return True
+            except Exception as e: print("SAVE ERR", e, flush=True)
+            time.sleep(1)
     return False
+
+def _save_worker():
+    global SAVE_RUNNING, SAVE_AGAIN
+    while True:
+        save_db()
+        with SAVE_LOCK:
+            if SAVE_AGAIN:
+                SAVE_AGAIN = False
+                continue
+            SAVE_RUNNING = False
+            return
+
+def queue_save():
+    global SAVE_RUNNING, SAVE_AGAIN
+    with SAVE_LOCK:
+        if SAVE_RUNNING:
+            SAVE_AGAIN = True
+            return
+        SAVE_RUNNING = True
+    threading.Thread(target=_save_worker, daemon=True).start()
 
 refresh_db(force=True)
 RESTORE = {"rhceorafi": (11, 4), "rhzonepusher": (0, 0), "maraj1122": (0, 0), "itsrakib975": (0, 0)}
@@ -301,7 +337,9 @@ async def send_verify_success(message, uid=None):
             await message.reply_text("✅ ভেরিফাই সফল!", reply_markup=BOTTOM)
             return
         u["verified_once"] = True
-        save_db()
+        await message.reply_text(VERIFY_TEXT, reply_markup=BOTTOM)
+        queue_save()
+        return
     await message.reply_text(VERIFY_TEXT, reply_markup=BOTTOM)
 
 GALI_LIST = [
@@ -373,7 +411,7 @@ async def welcome_new(update: Update, context: ContextTypes.DEFAULT_TYPE):
         try:
             await context.bot.send_message(update.effective_chat.id, f"👋 ওয়েলকাম {name} ❤️\n\n🎉 ᎡНܔ CEO᚛RAFI এর {group_name} গ্রুপে স্বাগতম!\n\n📌 গ্রুপের নিয়ম:\n🚫 লিংক / ফরওয়ার্ড করা যাবে না\n🎤 ভয়েসে প্রচার করা যাবে না\n🤝 সবাই মিলে সুন্দর করে আড্ডা দেন\n\nDeveloper by RH CEO RAFI")
         except: pass
-    save_db()
+    queue_save()
 
 async def group_moderation(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = update.message
@@ -392,7 +430,7 @@ async def group_moderation(update: Update, context: ContextTypes.DEFAULT_TYPE):
             u = get_user(uid)
             changed = is_new or u.get("name") != (user.first_name or "") or u.get("username") != (user.username or "")
             u["name"] = user.first_name or ""; u["username"] = user.username or ""
-            if changed: save_db()
+            if changed: queue_save()
     if await is_group_admin(update, context): return
     name = f"@{user.username}" if user and user.username else (user.first_name if user else "ভাই")
     if msg.voice or msg.video_note:
@@ -479,12 +517,13 @@ async def mute_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("❌ মিউট করা যায় নাই। বটকে গ্রুপে Admin করে Ban users পারমিশনটা চালু করেন।")
 
 async def check_all(update, context):
-    for ch in CHANNELS:
+    async def one(ch):
         try:
             m = await context.bot.get_chat_member(ch, update.effective_user.id)
-            if m.status in ["left", "kicked"]: return False
-        except: return False
-    return True
+            return m.status not in ["left", "kicked"]
+        except:
+            return False
+    return all(await asyncio.gather(*[one(ch) for ch in CHANNELS]))
 
 def gen_code():
     while True:
@@ -538,15 +577,14 @@ async def handle_file(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if "setup_videos" not in db or not isinstance(db["setup_videos"], dict) or "file_id" in db["setup_videos"]:
             db["setup_videos"] = {}
         db["setup_videos"] = {"file_id": file_id, "type": file_type}
-        ok = save_db()
-        await msg.reply_text(f"✅ {KIND_NAME.get(kind, kind)} এর সেটাপ ভিডিও সেভ হইছে! {'(অনলাইনে সেভ হইছে)' if ok else '(⚠️ অনলাইনে সেভ হয় নাই, আবার পাঠান)'}", reply_markup=BOTTOM)
+        queue_save()
+        await msg.reply_text(f"✅ {KIND_NAME.get(kind, kind)} এর সেটাপ ভিডিও সেভ হইতেছে!", reply_markup=BOTTOM)
         return
     code = gen_code()
     db["files"][code] = {"file_id": file_id, "type": file_type, "caption": msg.caption or ""}
-    ok = save_db()
-    try: username = (await context.bot.get_me()).username
-    except: username = "rh_file_store_bot"
-    await msg.reply_text(f"✅ ফাইল সেভ হইছে! {'(অনলাইনে সেভ হইছে)' if ok else '(⚠️ অনলাইনে সেভ হয় নাই)'}\n\n🔗 আপনার লিংক:\nhttps://t.me/{username}?start=file_{code}\n\nDeveloper by RH CEO RAFI", reply_markup=BOTTOM)
+    queue_save()
+    username = await get_username(context)
+    await msg.reply_text(f"✅ ফাইল সেভ হইতেছে!\n\n🔗 আপনার লিংক:\nhttps://t.me/{username}?start=file_{code}\n\nDeveloper by RH CEO RAFI", reply_markup=BOTTOM)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type != "private": return
@@ -575,12 +613,12 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 try: await context.bot.send_message(ref_id, f"🎉 নতুন রেফার! +১ পয়েন্ট\n👤 মোট রেফার: {ru['refs']} টা\n⭐ মোট পয়েন্ট: {ru['points']} / ২\n{vip_text(ru)}", reply_markup=BOTTOM)
                 except: pass
     u["pending_file"] = arg.replace("file_", "") if arg.startswith("file_") else None
-    save_db()
     if is_new:
         name = f"@{update.effective_user.username}" if update.effective_user.username else update.effective_user.first_name
         await update.message.reply_text(f"👋 ওয়েলকাম {name} ❤️\n\n🎉 ᎡНܔ CEO᚛RAFI এর RH FiLE STORE বটে স্বাগতম!", reply_markup=BOTTOM)
     await update.message.reply_text("নিচে 🔗 রেফার / 🏆 টপ রেফার বাটন চলে আসছে।", reply_markup=BOTTOM)
     await update.message.reply_text("👋 স্বাগতম RH FiLE STORE এ! V5\n\nফাইল পাইতে প্রথমে নিচের সবগুলোতে জয়েন করুন, তারপর ✅ Verify করুন বাটনে চাপ দিন।\n\nDeveloper by RH CEO RAFI", reply_markup=main_menu())
+    queue_save()
 
 async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type != "private": return
@@ -593,8 +631,8 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             kind = detect_kind(name) or name.lower()
             if "passwords" not in db or not isinstance(db["passwords"], dict): db["passwords"] = {}
             db["passwords"] = m.group(2).strip()
-            ok = save_db()
-            await update.message.reply_text(f"✅ {KIND_NAME.get(kind, name)} এর পাসওয়ার্ড / key সেভ হইছে! {'(অনলাইনে সেভ হইছে)' if ok else '(⚠️ অনলাইনে সেভ হয় নাই, আবার পাঠান)'}\n\nএখন গ্রুপে কেউ {KIND_NAME.get(kind, name)} এর পাসওয়ার্ড চাইলেই বট দিয়ে দিবে 🔑", reply_markup=BOTTOM)
+            queue_save()
+            await update.message.reply_text(f"✅ {KIND_NAME.get(kind, name)} এর পাসওয়ার্ড / key সেভ হইতেছে!\n\nএখন গ্রুপে কেউ {KIND_NAME.get(kind, name)} এর পাসওয়ার্ড চাইলেই বট দিয়ে দিবে 🔑", reply_markup=BOTTOM)
             return
     if is_admin(update.effective_user) and context.user_data.get("admin_wait"):
         mode = context.user_data.pop("admin_wait")
@@ -609,7 +647,7 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             now = int(time.time())
             target["vip_until"] = target["vip_until"] + days*24*3600 if target.get("vip_until",0) > now else now + days*24*3600
             target["waiting_uid"] = True
-            save_db()
+            queue_save()
             await update.message.reply_text(f"✅ VIP চালু হইছে!\n\n👤 {display_name(target_id, target)}\n👑 {days} দিনের VIP লাইক দেওয়া হইছে\n{vip_status(target)}\n🎮 ফ্রি ফায়ার UID: {target.get('ff_uid') or 'দেওয়া হয় নাই, বট চাইছে'}", reply_markup=admin_menu())
             try: await context.bot.send_message(target_id, f"🎉 অভিনন্দন! Admin আপনাকে {days} দিনের VIP লাইক দিছে!\n{vip_text(target)}\n\n🎮 দয়া করে এখানে আপনার ফ্রি ফায়ার UID টা দেন।\nশুধু UID নাম্বারটা লিখে পাঠাইলেই হবে।", reply_markup=BOTTOM)
             except: pass
@@ -618,37 +656,43 @@ async def handle_text(update: Update, context: ContextTypes.DEFAULT_TYPE):
             target_id, target = find_user(parts[0])
             if not target:
                 await update.message.reply_text("❌ এই ইউজারকে পাওয়া যায় নাই।", reply_markup=admin_menu()); return
-            target["vip_until"] = 0; save_db()
+            target["vip_until"] = 0; queue_save()
             await update.message.reply_text(f"✅ VIP বন্ধ হইছে!\n\n👤 {display_name(target_id, target)}\n❌ এখন VIP নাই", reply_markup=admin_menu())
             return
     refresh_db()
-    uid = str(update.effective_user.id); u = get_user(uid)
+    uid = str(update.effective_user.id)
+    is_new = uid not in db["users"]
+    u = get_user(uid)
+    changed = is_new or u.get("name") != (update.effective_user.first_name or "") or u.get("username") != (update.effective_user.username or "")
     u["name"] = update.effective_user.first_name or ""; u["username"] = update.effective_user.username or ""
     try_restore(uid)
     uid_match = re.match(r"^(?:uid\s*[:：]?\s*)?(\d{6,15})$", text, re.IGNORECASE)
     if uid_match:
         old_uid = u.get("ff_uid") or ""
         u["ff_uid"] = uid_match.group(1); u["waiting_uid"] = False
-        save_db()
         if old_uid and old_uid != u["ff_uid"]:
             await update.message.reply_text(f"✅ ফ্রি ফায়ার UID বদলে সেভ হইছে!\n\n🎮 আগের UID: {old_uid}\n🎮 নতুন UID: {u['ff_uid']}\n\n{vip_text(u)}", reply_markup=BOTTOM)
         else:
             await update.message.reply_text(f"✅ ফ্রি ফায়ার UID সেভ হইছে!\n\n🎮 আপনার UID: {u['ff_uid']}\n\n{vip_text(u)}\n\nপরে বদলাতে চাইলে নতুন UID নাম্বারটা পাঠায় দিলেই হবে।", reply_markup=BOTTOM)
+        queue_save()
         return
     if u.get("waiting_uid") and text not in ["🔗 রেফার", "🏆 টপ রেফার"]:
-        save_db()
         await update.message.reply_text("🎮 দয়া করে শুধু আপনার ফ্রি ফায়ার UID নাম্বারটা লিখে পাঠান।\nযেমন: 1234567890", reply_markup=BOTTOM)
+        if changed: queue_save()
         return
-    if await check_pending(update, context, text.lower()): return
+    if await check_pending(update, context, text.lower()):
+        if changed: queue_save()
+        return
     if is_pinned_ask(text):
-        await update.message.reply_text(PINNED_TEXT); return
-    save_db()
+        await update.message.reply_text(PINNED_TEXT)
+        if changed: queue_save()
+        return
     if text == "🔗 রেফার":
-        try: username = (await context.bot.get_me()).username
-        except: username = "rh_file_store_bot"
+        username = await get_username(context)
         await update.message.reply_text(refer_text(username, uid), reply_markup=BOTTOM)
     elif text == "🏆 টপ রেফার":
         await update.message.reply_text(top_text(), reply_markup=BOTTOM)
+    if changed: queue_save()
 
 async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if update.effective_chat.type != "private": return
@@ -682,9 +726,9 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if not code:
             await send_verify_success(q.message, uid); return
         data = db["files"].get(code)
-        u["pending_file"] = None; save_db()
+        u["pending_file"] = None
         if not data:
-            await q.message.reply_text("❌ এই ফাইলটা পাওয়া যায় নাই।\nলিংকটা পুরানো হইলে নতুন লিংক নিন।", reply_markup=BOTTOM); return
+            await q.message.reply_text("❌ এই ফাইলটা পাওয়া যায় নাই।\nলিংকটা পুরানো হইলে নতুন লিংক নিন।", reply_markup=BOTTOM); queue_save(); return
         try:
             if data["type"] == "photo": await q.message.reply_photo(data["file_id"], caption=data.get("caption",""))
             elif data["type"] == "video": await q.message.reply_video(data["file_id"], caption=data.get("caption",""))
@@ -692,19 +736,17 @@ async def button(update: Update, context: ContextTypes.DEFAULT_TYPE):
             else: await q.message.reply_document(data["file_id"], caption=data.get("caption",""))
         except: await q.message.reply_text("ফাইল পাঠাতে সমস্যা হইছে।")
         await send_verify_success(q.message, uid)
-        try: username = (await context.bot.get_me()).username
-        except: username = "rh_file_store_bot"
+        username = await get_username(context)
         await q.message.reply_text(f"🎉 ফাইল পেয়ে গেছেন!\n\n👇 নিচে আপনার রেফার লিংক দেওয়া আছে:\n🔗 https://t.me/{username}?start=ref_{uid}\n\n👆 এই লিংকটা বন্ধুদের পাঠান, রেফার করে VIP নিন!\n📌 ২ রেফার = ১ দিনের VIP লাইক অটো চালু হবে\n\nঅথবা নিচের 🔗 রেফার বাটনে চাপ দিলেও আপনার লিংক পাবেন।\n\nDeveloper by RH CEO RAFI", reply_markup=BOTTOM)
+        queue_save()
     elif q.data == "refer":
-        save_db()
-        try: username = (await context.bot.get_me()).username
-        except: username = "rh_file_store_bot"
+        username = await get_username(context)
         await q.message.reply_text(refer_text(username, uid), reply_markup=BOTTOM)
     elif q.data == "top":
-        save_db(); await q.message.reply_text(top_text(), reply_markup=BOTTOM)
+        await q.message.reply_text(top_text(), reply_markup=BOTTOM)
 
 print("BOT V5 STARTING", flush=True)
-app = Application.builder().token(BOT_TOKEN).build()
+app = Application.builder().token(BOT_TOKEN).concurrent_updates(True).build()
 app.add_handler(CommandHandler("start", start, filters.ChatType.PRIVATE))
 app.add_handler(CommandHandler("admin", admin_cmd, filters.ChatType.PRIVATE))
 app.add_handler(CommandHandler("ban", ban_cmd))
