@@ -9,7 +9,7 @@ ADMIN_USERNAME = "rhceorafi"
 FACEBOOK_URL = os.getenv("FACEBOOK_URL", "https://www.facebook.com/profile.php?id=61597096690140")
 CHANNELS = [os.getenv("CHANNEL_1", "@rhlikebot"), os.getenv("CHANNEL_2", "-1005916948342"), os.getenv("CHANNEL_3", "@rhregionhacker")]
 BIN_ID = "6b2c298220bef432c7420024"
-API_KEY = "$2a$10$9.bMPtTAbLy6HAnOZ7lqJuwify6WCy39bBnO4ONCShfD5JuTFIdba"
+API_KEY = "$$2a$10$9.bMPtTAbLy6HAnOZ7lqJuwify6WCy39bBnO4ONCShfD5JuTFIdba"
 HEADERS = {"X-Master-Key": API_KEY, "Content-Type": "application/json", "X-Bin-Versioning": "false"}
 DB_OK = False
 LAST_REFRESH = 0
