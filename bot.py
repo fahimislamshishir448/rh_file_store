@@ -1,4 +1,3 @@
-python
 import os, random, string, time, requests, re, threading, asyncio
 from datetime import datetime, timezone, timedelta
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton, ChatPermissions, Update
