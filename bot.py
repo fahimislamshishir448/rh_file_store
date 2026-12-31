@@ -1,4 +1,5 @@
-import os, random, string, time, requests, re, threading, asyncio
+python
+import os, random, string, time, requests, re, threading, asyncio, copy
 from datetime import datetime, timezone, timedelta
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton, ChatPermissions, Update
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, ContextTypes, filters
@@ -14,7 +15,7 @@ HEADERS = {"X-Master-Key": API_KEY, "Content-Type": "application/json", "X-Bin-V
 DB_OK = False
 LAST_REFRESH = 0
 BOT_USERNAME = ""
-SAVE_LOCK = threading.Lock()
+FLAG_LOCK = threading.Lock()
 SAVE_RUNNING = False
 SAVE_AGAIN = False
 db = {"users":{}, "refs":{}, "files":{}, "setup_videos":{}, "passwords":{}, "_v":0}
@@ -69,24 +70,27 @@ def refresh_db(force=False):
 def save_db():
     global LAST_REFRESH
     if not DB_OK: return False
-    with SAVE_LOCK:
+    try:
         db["_v"] = db.get("_v", 0) + 1
-        snapshot = dict(db)
-        for i in range(3):
-            try:
-                r = requests.put(f"https://api.jsonbin.io/v3/b/{BIN_ID}", headers=HEADERS, json=snapshot, timeout=15)
-                print("SAVE", r.status_code, snapshot["_v"], flush=True)
-                if r.status_code == 200:
-                    LAST_REFRESH = time.time(); return True
-            except Exception as e: print("SAVE ERR", e, flush=True)
-            time.sleep(1)
+        snapshot = copy.deepcopy(db)
+    except Exception as e:
+        print("SNAPSHOT ERR", e, flush=True)
+        return False
+    for i in range(3):
+        try:
+            r = requests.put(f"https://api.jsonbin.io/v3/b/{BIN_ID}", headers=HEADERS, json=snapshot, timeout=15)
+            print("SAVE", r.status_code, snapshot["_v"], flush=True)
+            if r.status_code == 200:
+                LAST_REFRESH = time.time(); return True
+        except Exception as e: print("SAVE ERR", e, flush=True)
+        time.sleep(1)
     return False
 
 def _save_worker():
     global SAVE_RUNNING, SAVE_AGAIN
     while True:
         save_db()
-        with SAVE_LOCK:
+        with FLAG_LOCK:
             if SAVE_AGAIN:
                 SAVE_AGAIN = False
                 continue
@@ -95,7 +99,7 @@ def _save_worker():
 
 def queue_save():
     global SAVE_RUNNING, SAVE_AGAIN
-    with SAVE_LOCK:
+    with FLAG_LOCK:
         if SAVE_RUNNING:
             SAVE_AGAIN = True
             return
