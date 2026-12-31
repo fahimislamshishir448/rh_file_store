@@ -1,4 +1,4 @@
-import os, random, string, time, requests, re, threading, asyncio, copy
+import os, random, string, time, requests, re, threading, asyncio
 from datetime import datetime, timezone, timedelta
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardMarkup, KeyboardButton, ChatPermissions, Update
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, ContextTypes, filters
@@ -9,12 +9,12 @@ ADMIN_USERNAME = "rhceorafi"
 FACEBOOK_URL = os.getenv("FACEBOOK_URL", "https://www.facebook.com/profile.php?id=61597096690140")
 CHANNELS = [os.getenv("CHANNEL_1", "@rhlikebot"), os.getenv("CHANNEL_2", "-1005916948342"), os.getenv("CHANNEL_3", "@rhregionhacker")]
 BIN_ID = "6b2c298220bef432c7420024"
-API_KEY = "$$2a$10$9.bMPtTAbLy6HAnOZ7lqJuwify6WCy39bBnO4ONCShfD5JuTFIdba"
+API_KEY = "$2a$10$9.bMPtTAbLy6HAnOZ7lqJuwify6WCy39bBnO4ONCShfD5JuTFIdba"
 HEADERS = {"X-Master-Key": API_KEY, "Content-Type": "application/json", "X-Bin-Versioning": "false"}
 DB_OK = False
 LAST_REFRESH = 0
 BOT_USERNAME = ""
-FLAG_LOCK = threading.Lock()
+SAVE_LOCK = threading.Lock()
 SAVE_RUNNING = False
 SAVE_AGAIN = False
 db = {"users":{}, "refs":{}, "files":{}, "setup_videos":{}, "passwords":{}, "_v":0}
@@ -69,27 +69,24 @@ def refresh_db(force=False):
 def save_db():
     global LAST_REFRESH
     if not DB_OK: return False
-    try:
+    with SAVE_LOCK:
         db["_v"] = db.get("_v", 0) + 1
-        snapshot = copy.deepcopy(db)
-    except Exception as e:
-        print("SNAPSHOT ERR", e, flush=True)
-        return False
-    for i in range(3):
-        try:
-            r = requests.put(f"https://api.jsonbin.io/v3/b/{BIN_ID}", headers=HEADERS, json=snapshot, timeout=15)
-            print("SAVE", r.status_code, snapshot["_v"], flush=True)
-            if r.status_code == 200:
-                LAST_REFRESH = time.time(); return True
-        except Exception as e: print("SAVE ERR", e, flush=True)
-        time.sleep(1)
+        snapshot = dict(db)
+        for i in range(3):
+            try:
+                r = requests.put(f"https://api.jsonbin.io/v3/b/{BIN_ID}", headers=HEADERS, json=snapshot, timeout=15)
+                print("SAVE", r.status_code, snapshot["_v"], flush=True)
+                if r.status_code == 200:
+                    LAST_REFRESH = time.time(); return True
+            except Exception as e: print("SAVE ERR", e, flush=True)
+            time.sleep(1)
     return False
 
 def _save_worker():
     global SAVE_RUNNING, SAVE_AGAIN
     while True:
         save_db()
-        with FLAG_LOCK:
+        with SAVE_LOCK:
             if SAVE_AGAIN:
                 SAVE_AGAIN = False
                 continue
@@ -98,23 +95,14 @@ def _save_worker():
 
 def queue_save():
     global SAVE_RUNNING, SAVE_AGAIN
-    with FLAG_LOCK:
+    with SAVE_LOCK:
         if SAVE_RUNNING:
             SAVE_AGAIN = True
             return
         SAVE_RUNNING = True
     threading.Thread(target=_save_worker, daemon=True).start()
 
-try:
-    vr = requests.get(f"https://api.jsonbin.io/v3/b/{BIN_ID}/versions", headers={"X-Master-Key": API_KEY}, timeout=15)
-    print("VERSIONS CHECK", vr.status_code, vr.text[:3000], flush=True)
-except Exception as e:
-    print("VERSIONS ERR", e, flush=True)
-
-if not refresh_db(force=True):
-    print("DB LOAD FAIL, BOT STOPPED TO PROTECT DATA", flush=True)
-    raise SystemExit(1)
-print("DB LOADED users=", len(db.get("users", {})), "files=", len(db.get("files", {})), flush=True)
+refresh_db(force=True)
 RESTORE = {"rhceorafi": (11, 4), "rhzonepusher": (0, 0), "maraj1122": (0, 0), "itsrakib975": (0, 0)}
 RESTORE_BY_NAME = {"Md": (2, 2)}
 
